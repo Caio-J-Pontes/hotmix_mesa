@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import '../core/eventos.dart';
+import '../core/permissoes.dart';
+import '../core/sessao.dart';
 import '../core/theme.dart';
 import '../data/estoque_repo.dart';
 import 'historico_estoque_screen.dart';
@@ -62,8 +64,8 @@ class _EstoqueScreenState extends State<EstoqueScreen> {
       builder: (_) => _MovimentoSheet(tipo: tipo, itens: todos, inicial: item),
     );
     if (ok == true && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('Movimentação registrada.')));
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Movimentação registrada.')));
     }
   }
 
@@ -82,8 +84,28 @@ class _EstoqueScreenState extends State<EstoqueScreen> {
     }
   }
 
+  Future<void> _editarItem(ItemEstoque item) async {
+    final ok = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      builder: (_) => _EditarItemSheet(item: item),
+    );
+    if (ok == true && mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Item atualizado.')));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final perfil = Sessao.instancia.usuarioLogado.value?.perfil ?? '';
+    if (!podeAcessar(perfil, Recurso.estoque)) {
+      return const SafeArea(
+          child: Center(child: Text('Seu perfil não pode acessar estoque.')));
+    }
     return SafeArea(
       child: FutureBuilder<_Dados>(
         future: _futuro,
@@ -150,11 +172,11 @@ class _EstoqueScreenState extends State<EstoqueScreen> {
                 Container(
                   padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
-                      color: Cores.reservaBg,
+                      color: Cores.alertaBg,
                       borderRadius: BorderRadius.circular(16)),
                   child: Row(children: [
                     const Icon(Icons.warning_amber_rounded,
-                        color: Cores.reserva),
+                        color: Cores.alerta),
                     const SizedBox(width: 10),
                     Expanded(
                       child: Column(
@@ -163,10 +185,10 @@ class _EstoqueScreenState extends State<EstoqueScreen> {
                             Text('${d.baixos} itens precisam de reposição',
                                 style: const TextStyle(
                                     fontWeight: FontWeight.w700,
-                                    color: Cores.reserva)),
+                                    color: Cores.alerta)),
                             const Text('Mantenha seu estoque em dia.',
                                 style: TextStyle(
-                                    color: Cores.reserva, fontSize: 12)),
+                                    color: Cores.alerta, fontSize: 12)),
                           ]),
                     ),
                   ]),
@@ -191,10 +213,12 @@ class _EstoqueScreenState extends State<EstoqueScreen> {
                 Expanded(
                   child: FilledButton.tonalIcon(
                     style: FilledButton.styleFrom(
-                        backgroundColor: Cores.livreBg,
-                        foregroundColor: Cores.livre,
+                        backgroundColor: Cores.sucessoBg,
+                        foregroundColor: Cores.sucesso,
                         minimumSize: const Size.fromHeight(48)),
-                    onPressed: () => _movimentar('entrada', d.todos),
+                    onPressed: d.todos.isEmpty
+                        ? null
+                        : () => _movimentar('entrada', d.todos),
                     icon: const Icon(Icons.add),
                     label: const Text('Registrar entrada'),
                   ),
@@ -203,10 +227,12 @@ class _EstoqueScreenState extends State<EstoqueScreen> {
                 Expanded(
                   child: FilledButton.tonalIcon(
                     style: FilledButton.styleFrom(
-                        backgroundColor: Cores.ocupadaBg,
-                        foregroundColor: Cores.ocupada,
+                        backgroundColor: Cores.erroBg,
+                        foregroundColor: Cores.erro,
                         minimumSize: const Size.fromHeight(48)),
-                    onPressed: () => _movimentar('saida', d.todos),
+                    onPressed: d.todos.isEmpty
+                        ? null
+                        : () => _movimentar('saida', d.todos),
                     icon: const Icon(Icons.remove),
                     label: const Text('Registrar saída'),
                   ),
@@ -237,7 +263,8 @@ class _EstoqueScreenState extends State<EstoqueScreen> {
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         child: Row(children: [
           Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            child:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(i.nome,
                   style: const TextStyle(
                       fontWeight: FontWeight.w700, color: Cores.verde)),
@@ -247,17 +274,29 @@ class _EstoqueScreenState extends State<EstoqueScreen> {
                   style: const TextStyle(color: Colors.black54, fontSize: 12)),
             ]),
           ),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-            decoration: BoxDecoration(
-              color: i.baixo ? Cores.reservaBg : Cores.livreBg,
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: Text(i.baixo ? 'Baixo' : 'Normal',
-                style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: i.baixo ? Cores.reserva : Cores.livre)),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: i.baixo ? Cores.alertaBg : Cores.sucessoBg,
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Text(i.baixo ? 'Baixo' : 'Normal',
+                    style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: i.baixo ? Cores.alerta : Cores.sucesso)),
+              ),
+              IconButton(
+                tooltip: 'Editar item',
+                visualDensity: VisualDensity.compact,
+                onPressed: () => _editarItem(i),
+                icon: const Icon(Icons.edit_outlined, size: 20),
+              ),
+            ],
           ),
         ]),
       ),
@@ -278,6 +317,7 @@ class _MovimentoSheet extends StatefulWidget {
 
 class _MovimentoSheetState extends State<_MovimentoSheet> {
   final _qtd = TextEditingController();
+  final _motivo = TextEditingController();
   late int _sel = widget.inicial?.id ?? widget.itens.first.id;
   late String _tipo = widget.tipo;
   String? _erro;
@@ -286,6 +326,7 @@ class _MovimentoSheetState extends State<_MovimentoSheet> {
   @override
   void dispose() {
     _qtd.dispose();
+    _motivo.dispose();
     super.dispose();
   }
 
@@ -293,7 +334,7 @@ class _MovimentoSheetState extends State<_MovimentoSheet> {
 
   Future<void> _salvar() async {
     final q = double.tryParse(_qtd.text.trim().replaceAll(',', '.'));
-    if (q == null || q <= 0) {
+    if (q == null || !q.isFinite || q <= 0) {
       setState(() => _erro = 'Informe uma quantidade válida.');
       return;
     }
@@ -302,9 +343,17 @@ class _MovimentoSheetState extends State<_MovimentoSheet> {
       _erro = null;
     });
     try {
-      await EstoqueRepo()
-          .registrarMovimento(estoqueId: _sel, tipo: _tipo, quantidade: q);
-      notificarMudanca();
+      final usuario = Sessao.instancia.usuarioLogado.value;
+      if (usuario == null) {
+        throw StateError('Faça login para movimentar o estoque.');
+      }
+      await EstoqueRepo().registrarMovimento(
+        estoqueId: _sel,
+        tipo: _tipo,
+        quantidade: q,
+        usuarioId: usuario.id,
+        motivo: _motivo.text,
+      );
       if (mounted) Navigator.pop(context, true);
     } on StateError catch (e) {
       if (mounted) {
@@ -332,14 +381,15 @@ class _MovimentoSheetState extends State<_MovimentoSheet> {
         ),
         const SizedBox(height: 16),
         DropdownButtonFormField<int>(
-          value: _sel,
+          initialValue: _sel,
           decoration: const InputDecoration(
               labelText: 'Item', border: OutlineInputBorder()),
           items: [
             for (final i in widget.itens)
               DropdownMenuItem(
                   value: i.id,
-                  child: Text('${i.nome} (${fmtQtd(i.quantidade)} ${i.unidade})')),
+                  child:
+                      Text('${i.nome} (${fmtQtd(i.quantidade)} ${i.unidade})')),
           ],
           onChanged: (v) => setState(() => _sel = v ?? _sel),
         ),
@@ -352,12 +402,18 @@ class _MovimentoSheetState extends State<_MovimentoSheet> {
               labelText: 'Quantidade ($_unidade)',
               border: const OutlineInputBorder()),
         ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _motivo,
+          decoration: const InputDecoration(
+              labelText: 'Motivo (opcional)', border: OutlineInputBorder()),
+        ),
         if (_erro != null) ...[
           const SizedBox(height: 8),
           Align(
               alignment: Alignment.centerLeft,
               child: Text(_erro!,
-                  style: const TextStyle(color: Cores.ocupada, fontSize: 13))),
+                  style: const TextStyle(color: Cores.erro, fontSize: 13))),
         ],
         const SizedBox(height: 16),
         SizedBox(
@@ -372,6 +428,113 @@ class _MovimentoSheetState extends State<_MovimentoSheet> {
       ]),
     );
   }
+}
+
+class _EditarItemSheet extends StatefulWidget {
+  final ItemEstoque item;
+
+  const _EditarItemSheet({required this.item});
+
+  @override
+  State<_EditarItemSheet> createState() => _EditarItemSheetState();
+}
+
+class _EditarItemSheetState extends State<_EditarItemSheet> {
+  late final _nome = TextEditingController(text: widget.item.nome);
+  late final _minimo = TextEditingController(text: fmtQtd(widget.item.minimo));
+  late String _unidade = widget.item.unidade;
+  String? _erro;
+  bool _salvando = false;
+
+  @override
+  void dispose() {
+    _nome.dispose();
+    _minimo.dispose();
+    super.dispose();
+  }
+
+  Future<void> _salvar() async {
+    final minimo = double.tryParse(_minimo.text.trim().replaceAll(',', '.'));
+    if (_nome.text.trim().isEmpty) {
+      setState(() => _erro = 'Informe o nome do item.');
+      return;
+    }
+    if (minimo == null || !minimo.isFinite || minimo < 0) {
+      setState(() => _erro = 'Informe um mínimo válido.');
+      return;
+    }
+    setState(() {
+      _erro = null;
+      _salvando = true;
+    });
+    try {
+      await EstoqueRepo().atualizarItem(
+        id: widget.item.id,
+        nome: _nome.text,
+        minimo: minimo,
+        unidade: _unidade,
+      );
+      if (mounted) Navigator.pop(context, true);
+    } catch (erro) {
+      if (mounted) {
+        setState(() {
+          _erro = 'Não foi possível salvar: $erro';
+          _salvando = false;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: EdgeInsets.fromLTRB(
+            20, 20, 20, 20 + MediaQuery.of(context).viewInsets.bottom),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text('Editar item',
+                  style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                      color: Cores.verde)),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _nome,
+                textCapitalization: TextCapitalization.sentences,
+                decoration: const InputDecoration(labelText: 'Nome'),
+              ),
+              TextField(
+                controller: _minimo,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(labelText: 'Mínimo'),
+              ),
+              DropdownButtonFormField<String>(
+                initialValue: _unidade,
+                decoration: const InputDecoration(labelText: 'Unidade'),
+                items: [
+                  for (final unidade in {'kg', 'g', 'l', 'un', _unidade})
+                    DropdownMenuItem(value: unidade, child: Text(unidade)),
+                ],
+                onChanged: (valor) {
+                  if (valor != null) setState(() => _unidade = valor);
+                },
+              ),
+              if (_erro != null) ...[
+                const SizedBox(height: 8),
+                Text(_erro!, style: const TextStyle(color: Cores.erro)),
+              ],
+              const SizedBox(height: 16),
+              FilledButton(
+                onPressed: _salvando ? null : _salvar,
+                child: const Text('Salvar alterações'),
+              ),
+            ],
+          ),
+        ),
+      );
 }
 
 /// Folha para cadastrar um item novo no estoque.
@@ -407,7 +570,12 @@ class _NovoItemSheetState extends State<_NovoItemSheet> {
       setState(() => _erro = 'Informe o nome do item.');
       return;
     }
-    if (q == null || q < 0 || m == null || m < 0) {
+    if (q == null ||
+        !q.isFinite ||
+        q < 0 ||
+        m == null ||
+        !m.isFinite ||
+        m < 0) {
       setState(() => _erro = 'Quantidade e mínimo devem ser números válidos.');
       return;
     }
@@ -415,10 +583,18 @@ class _NovoItemSheetState extends State<_NovoItemSheet> {
       _salvando = true;
       _erro = null;
     });
-    await EstoqueRepo()
-        .criarItem(nome: _nome.text, quantidade: q, minimo: m, unidade: _un);
-    notificarMudanca();
-    if (mounted) Navigator.pop(context, true);
+    try {
+      await EstoqueRepo()
+          .criarItem(nome: _nome.text, quantidade: q, minimo: m, unidade: _un);
+      if (mounted) Navigator.pop(context, true);
+    } on StateError catch (e) {
+      if (mounted) {
+        setState(() {
+          _erro = e.message;
+          _salvando = false;
+        });
+      }
+    }
   }
 
   @override
@@ -466,7 +642,7 @@ class _NovoItemSheetState extends State<_NovoItemSheet> {
         ]),
         const SizedBox(height: 12),
         DropdownButtonFormField<String>(
-          value: _un,
+          initialValue: _un,
           decoration: const InputDecoration(
               labelText: 'Unidade', border: OutlineInputBorder()),
           items: const [
@@ -482,7 +658,7 @@ class _NovoItemSheetState extends State<_NovoItemSheet> {
           Align(
               alignment: Alignment.centerLeft,
               child: Text(_erro!,
-                  style: const TextStyle(color: Cores.ocupada, fontSize: 13))),
+                  style: const TextStyle(color: Cores.erro, fontSize: 13))),
         ],
         const SizedBox(height: 16),
         SizedBox(

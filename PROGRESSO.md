@@ -1,43 +1,39 @@
-# PROGRESSO — Hot Mix "mesa" (Flutter + SQLite)
+# Progresso do MVP Hot Mix
 
-Última atualização: Etapa 2 concluída (código escrito; **não compilado no ambiente de geração**, que não tem Flutter SDK. Testar no PC ou via GitHub Actions).
+## Status atual
 
-## Como rodar / gerar o APK
-```bash
-cd hotmix_mesa
-flutter create --org br.hotmix --project-name hotmix_mesa .   # gera android/ sem sobrescrever lib/ e pubspec
+O MVP funcional cobre autenticação, cadastro, estoque, pedidos, pagamentos, caixa, dashboard e relatórios simples. Os dados são locais em SQLite; os relatórios são consultas calculadas, sem tabela persistida, PDF ou impressão. A navegação e as ações são controladas pelo perfil.
+
+## Funcionalidades entregues
+
+- [x] Banco SQLite v2 com seeds fictícios, integridade referencial, `CHECK`, índices e migração de dados v1.
+- [x] Login, sessão, usuários, senha com salt e SHA-256, edição, desativação e troca de senha.
+- [x] Produtos com preço em centavos e vínculo opcional ao estoque.
+- [x] Estoque, bloqueio de saldo negativo, movimentos com operador/motivo e histórico.
+- [x] Pedidos com pesquisa, itens, preço congelado, total recalculado, preparo e cancelamento.
+- [x] Pagamento em dinheiro, Pix, débito ou crédito; baixa de estoque atômica e estorno autorizado.
+- [x] Caixa com fundo, movimentos, esperado em dinheiro, fechamento, contagem e justificativa de diferença.
+- [x] Início com vendas e pedidos concluídos do dia, estado do caixa, alerta de estoque baixo e último fechamento.
+- [x] Relatórios de vendas por período e detalhes de fechamento com movimentos e formas de pagamento.
+- [x] Permissões por perfil aplicadas à navegação e às telas protegidas.
+- [x] Estados vazios e de erro nas listas e consultas; confirmações para cancelar, estornar e fechar caixa.
+- [x] Testes SQLite em memória com `sqflite_common_ffi`, incluindo schema, migração, regras de negócio e fluxo ponta a ponta.
+
+## Verificação
+
+Na raiz do repositório:
+
+```shell
 flutter pub get
-flutter run                  # teste em emulador/celular
-flutter build apk --release  # APK em build/app/outputs/flutter-apk/app-release.apk
+flutter analyze
+flutter test
+flutter build apk --debug
 ```
 
-## Decisões técnicas
-- Banco: SQLite local via `sqflite` (offline, arquivo `hotmix.db`).
-- Valores monetários em REAL (reais); datas em ISO-8601.
-- Sem gerenciador de estado externo por enquanto (StatefulWidget + repositórios).
-- Seed copiado do protótipo: produtos, estoque, mesas, equipe.
+Última validação local: `flutter analyze` sem problemas, 44 testes aprovados e APK gerado em `build/app/outputs/flutter-apk/app-debug.apk`.
 
-## Etapas
-- [x] 1. Estrutura, tema, schema SQLite + seed, navegação 5 abas, tela Início com dados reais
-- [x] 2. Estoque (lista, filtro "baixo", busca, entrada/saída com validação, novo item, histórico)
-- [ ] 3. Mesas e comandas (Salão, abrir mesa, adicionar itens)
-- [ ] 4. Nova venda + pagamento (dinheiro/pix/débito/crédito) + baixa de estoque
-- [ ] 5. Caixa (abrir, entrada/saída/sangria, esperado, fechar com diferença e justificativa)
-- [ ] 6. Mais: equipe, escala de garçons, produtos e receitas
-- [ ] 7. Relatórios (período, abas, salvar PDF/imprimir) e histórico de fechamentos
-- [ ] 8. Testes, ajustes finais, ícone e nome do app
+O teste ponta a ponta cobre login, abertura do caixa, pedido com dois produtos vinculados ao estoque, pagamento, baixa única, dashboard, sangria e fechamento com diferença. Antes de distribuir, validar também a instalação e a migração de uma cópia real do banco legado em dispositivo/emulador.
 
-## Convenções
-- `lib/core/eventos.dart`: chamar `notificarMudanca()` após qualquer escrita no banco; as telas ouvem `dadosAlterados` e recarregam (necessário porque o IndexedStack mantém as abas vivas).
-- Repositórios em `lib/data/*_repo.dart`; telas em `lib/screens/`.
-- Escritas em mais de uma tabela usam `db.transaction`.
+## Escopo não incluído
 
-## Bugs do protótipo a NÃO repetir
-- Pagamento mostrava R$ 112,00 e a confirmação R$ 99,00: o total da venda deve vir sempre da soma dos itens da comanda.
-
-## Pendências / dúvidas
-- Login/permissões (Gerente, Caixa, Garçom): definir se haverá autenticação real.
-- PDF/impressão: escolher pacotes (`pdf` + `printing`).
-
-## Retomada em nova sessão
-Abra este arquivo, siga a próxima etapa não marcada e atualize os checkboxes ao concluir.
+Mesas, reservas, escala de garçons, receitas, configurações avançadas, relatórios complexos, pagamento dividido, PDF e impressão não fazem parte do MVP.

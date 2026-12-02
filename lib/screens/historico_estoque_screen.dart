@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+
+import '../core/permissoes.dart';
+import '../core/sessao.dart';
 import '../core/theme.dart';
 import '../data/estoque_repo.dart';
 
@@ -11,6 +14,12 @@ class HistoricoEstoqueScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final perfil = Sessao.instancia.usuarioLogado.value?.perfil ?? '';
+    if (!podeAcessar(perfil, Recurso.estoque)) {
+      return const Scaffold(
+        body: Center(child: Text('Seu perfil não pode acessar o histórico.')),
+      );
+    }
     return Scaffold(
       appBar: AppBar(
           title: const Text('Movimentações',
@@ -35,11 +44,11 @@ class HistoricoEstoqueScreen extends StatelessWidget {
             itemBuilder: (_, k) {
               final m = lista[k];
               final entrada = m.tipo == 'entrada';
-              final cor = entrada ? Cores.livre : Cores.ocupada;
+              final cor = entrada ? Cores.sucesso : Cores.erro;
               return Card(
                 child: ListTile(
                   leading: CircleAvatar(
-                    backgroundColor: entrada ? Cores.livreBg : Cores.ocupadaBg,
+                    backgroundColor: entrada ? Cores.sucessoBg : Cores.erroBg,
                     child: Icon(
                         entrada ? Icons.arrow_downward : Icons.arrow_upward,
                         color: cor,
@@ -47,10 +56,12 @@ class HistoricoEstoqueScreen extends StatelessWidget {
                   ),
                   title: Text(m.nomeItem,
                       style: const TextStyle(fontWeight: FontWeight.w700)),
-                  subtitle: Text(_fmt(m.criadoEm)),
+                  subtitle:
+                      Text('${_fmt(m.criadoEm)}\n${m.usuario} • ${m.motivo}'),
                   trailing: Text(
                       '${entrada ? '+' : '-'}${fmtQtd(m.quantidade)} ${m.unidade}',
-                      style: TextStyle(fontWeight: FontWeight.w800, color: cor)),
+                      style:
+                          TextStyle(fontWeight: FontWeight.w800, color: cor)),
                 ),
               );
             },

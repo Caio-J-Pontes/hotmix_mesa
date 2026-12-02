@@ -1,9 +1,20 @@
 import 'package:flutter/material.dart';
+
+import '../core/eventos.dart';
+import '../core/sessao.dart';
 import '../core/theme.dart';
 import '../data/resumo_repo.dart';
 
 class InicioScreen extends StatefulWidget {
-  const InicioScreen({super.key});
+  final VoidCallback onNovoPedido;
+  final bool podeCriarPedido;
+
+  const InicioScreen({
+    required this.onNovoPedido,
+    required this.podeCriarPedido,
+    super.key,
+  });
+
   @override
   State<InicioScreen> createState() => _InicioScreenState();
 }
@@ -11,24 +22,61 @@ class InicioScreen extends StatefulWidget {
 class _InicioScreenState extends State<InicioScreen> {
   late Future<ResumoInicio> _futuro = ResumoRepo().carregar();
 
-  void _recarregar() => setState(() => _futuro = ResumoRepo().carregar());
+  @override
+  void initState() {
+    super.initState();
+    dadosAlterados.addListener(_aoMudar);
+  }
+
+  @override
+  void dispose() {
+    dadosAlterados.removeListener(_aoMudar);
+    super.dispose();
+  }
+
+  void _aoMudar() {
+    if (mounted) setState(() => _futuro = ResumoRepo().carregar());
+  }
+
+  Future<void> _atualizar() async {
+    final carregamento = ResumoRepo().carregar();
+    setState(() => _futuro = carregamento);
+    await carregamento;
+  }
 
   static const _dias = [
-    'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado', 'Domingo'
+    'Segunda',
+    'Terça',
+    'Quarta',
+    'Quinta',
+    'Sexta',
+    'Sábado',
+    'Domingo'
   ];
   static const _meses = [
-    'jan', 'fev', 'mar', 'abr', 'mai', 'jun',
-    'jul', 'ago', 'set', 'out', 'nov', 'dez'
+    'jan',
+    'fev',
+    'mar',
+    'abr',
+    'mai',
+    'jun',
+    'jul',
+    'ago',
+    'set',
+    'out',
+    'nov',
+    'dez'
   ];
 
   @override
   Widget build(BuildContext context) {
-    final h = DateTime.now();
+    final hoje = DateTime.now();
     final data =
-        '${_dias[h.weekday - 1]}-feira, ${h.day} de ${_meses[h.month - 1]}. de ${h.year}';
+        '${_dias[hoje.weekday - 1]}-feira, ${hoje.day} de ${_meses[hoje.month - 1]} de ${hoje.year}';
+    final usuario = Sessao.instancia.usuarioLogado.value;
     return SafeArea(
       child: RefreshIndicator(
-        onRefresh: () async => _recarregar(),
+        onRefresh: _atualizar,
         child: FutureBuilder<ResumoInicio>(
           future: _futuro,
           builder: (context, snap) {
@@ -36,14 +84,19 @@ class _InicioScreenState extends State<InicioScreen> {
               return const Center(child: CircularProgressIndicator());
             }
             if (snap.hasError) {
-              return Center(child: Text('Erro ao carregar: ${snap.error}'));
+              return ListView(
+                padding: const EdgeInsets.all(24),
+                children: [
+                  Text('Não foi possível carregar o resumo: ${snap.error}'),
+                ],
+              );
             }
-            final r = snap.data!;
+            final resumo = snap.data!;
             return ListView(
               padding: const EdgeInsets.all(20),
               children: [
-                const Text('Olá, Marina',
-                    style: TextStyle(
+                Text('Olá, ${usuario?.nome ?? ''}',
+                    style: const TextStyle(
                         fontSize: 26,
                         fontWeight: FontWeight.w800,
                         color: Cores.verde)),
@@ -61,47 +114,57 @@ class _InicioScreenState extends State<InicioScreen> {
                         const Text('Vendas hoje',
                             style: TextStyle(color: Colors.white70)),
                         const SizedBox(height: 6),
-                        Text(brl(r.vendasHoje),
+                        Text(brl(resumo.vendasHojeCentavos),
                             style: const TextStyle(
                                 color: Colors.white,
                                 fontSize: 30,
                                 fontWeight: FontWeight.w800)),
+                        const SizedBox(height: 4),
+                        Text('${resumo.pedidosHoje} pedidos concluídos',
+                            style: const TextStyle(color: Colors.white70)),
                       ]),
                 ),
                 const SizedBox(height: 12),
                 Row(children: [
-                  _card('Caixa', r.caixaAberto ? 'Aberto' : 'Fechado'),
+                  _card('Caixa', resumo.caixaAberto ? 'Aberto' : 'Fechado'),
                   const SizedBox(width: 12),
-                  _card('Estoque baixo', '${r.estoqueBaixo} itens',
-                      cor: Cores.reserva),
+                  _card('Estoque baixo', '${resumo.estoqueBaixo} itens',
+                      cor: Cores.alerta),
                 ]),
-                const SizedBox(height: 12),
-                Row(children: [
-                  _card('Equipe ativa', '${r.equipeAtiva} pessoas'),
-                  const SizedBox(width: 12),
-                  _card('Mesas ocupadas', '${r.mesasOcupadas}'),
-                ]),
-                const SizedBox(height: 16),
-                SizedBox(
-                  height: 52,
-                  child: FilledButton.icon(
-                    style:
-                        FilledButton.styleFrom(backgroundColor: Cores.laranja),
-                    onPressed: () {}, // Etapa 4: Nova venda
-                    icon: const Icon(Icons.add),
-                    label: const Text('Nova venda'),
+                if (resumo.caixaAberto) ...[
+                  const SizedBox(height: 8),
+                  Card(
+                    child: ListTile(
+                      leading:
+                          const Icon(Icons.point_of_sale, color: Cores.verde),
+                      title: Text('Operador: ${resumo.operadorCaixa}'),
+                      subtitle: Text(
+                          'Aberto desde ${_dataHora(resumo.caixaAbertoEm!)}'),
+                    ),
                   ),
-                ),
-                if (r.alertaEstoque != null) ...[
+                ],
+                const SizedBox(height: 16),
+                if (widget.podeCriarPedido)
+                  SizedBox(
+                    height: 52,
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                          backgroundColor: Cores.laranja),
+                      onPressed: widget.onNovoPedido,
+                      icon: const Icon(Icons.add),
+                      label: const Text('Nova venda'),
+                    ),
+                  ),
+                if (resumo.alertaEstoque != null) ...[
                   const SizedBox(height: 16),
                   Container(
                     padding: const EdgeInsets.all(14),
                     decoration: BoxDecoration(
-                        color: Cores.reservaBg,
+                        color: Cores.alertaBg,
                         borderRadius: BorderRadius.circular(16)),
                     child: Row(children: [
                       const Icon(Icons.warning_amber_rounded,
-                          color: Cores.reserva),
+                          color: Cores.alerta),
                       const SizedBox(width: 10),
                       Expanded(
                         child: Column(
@@ -110,13 +173,37 @@ class _InicioScreenState extends State<InicioScreen> {
                               const Text('Atenção ao estoque',
                                   style: TextStyle(
                                       fontWeight: FontWeight.w700,
-                                      color: Cores.reserva)),
-                              Text(r.alertaEstoque!,
+                                      color: Cores.alerta)),
+                              Text(resumo.alertaEstoque!,
                                   style: const TextStyle(
-                                      color: Cores.reserva, fontSize: 12)),
+                                      color: Cores.alerta, fontSize: 12)),
                             ]),
                       ),
                     ]),
+                  ),
+                ],
+                if (resumo.ultimoFechamento case final fechamento?) ...[
+                  const SizedBox(height: 16),
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text('Último fechamento',
+                              style: TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  color: Cores.verde)),
+                          const SizedBox(height: 8),
+                          Text(
+                              '${_dataHora(fechamento.fechadoEm)} • Caixa #${fechamento.id}'),
+                          _linha('Esperado', brl(fechamento.esperadoCentavos)),
+                          _linha('Contado', brl(fechamento.contadoCentavos)),
+                          _linha(
+                              'Diferença', brl(fechamento.diferencaCentavos)),
+                        ],
+                      ),
+                    ),
                   ),
                 ],
               ],
@@ -144,4 +231,15 @@ class _InicioScreenState extends State<InicioScreen> {
           ),
         ),
       );
+
+  Widget _linha(String titulo, String valor) => Padding(
+        padding: const EdgeInsets.only(top: 4),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [Text(titulo), Text(valor)],
+        ),
+      );
+
+  String _dataHora(DateTime data) =>
+      '${data.day.toString().padLeft(2, '0')}/${data.month.toString().padLeft(2, '0')}/${data.year} ${data.hour.toString().padLeft(2, '0')}:${data.minute.toString().padLeft(2, '0')}';
 }
