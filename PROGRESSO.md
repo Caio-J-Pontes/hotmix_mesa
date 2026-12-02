@@ -6,7 +6,7 @@ O MVP funcional cobre autenticação, cadastro, estoque, pedidos, pagamentos, ca
 
 ## Funcionalidades entregues
 
-- [x] Banco SQLite v2 com seeds fictícios, integridade referencial, `CHECK`, índices e migração de dados v1.
+- [x] Banco SQLite v3 com seeds fictícios, integridade referencial, `CHECK`, índices e migrações de dados v1/v2.
 - [x] Login, sessão, usuários, senha com salt e SHA-256, edição, desativação e troca de senha.
 - [x] Produtos com preço em centavos e vínculo opcional ao estoque.
 - [x] Estoque, bloqueio de saldo negativo, movimentos com operador/motivo e histórico.
@@ -30,7 +30,18 @@ flutter test
 flutter build apk --debug
 ```
 
-Última validação local: `flutter analyze` sem problemas, 44 testes aprovados e APK gerado em `build/app/outputs/flutter-apk/app-debug.apk`.
+Última validação local desta revisão: `flutter clean` concluído; `flutter pub get` concluído; `flutter analyze` sem problemas; `flutter test` aprovado (55 passaram, 0 falharam); `flutter build apk --release` concluído. `ls -lh build/app/outputs/flutter-apk/app-release.apk` informou `50M` em `build/app/outputs/flutter-apk/app-release.apk`.
+
+## Correções desta revisão
+
+- Scaffold na tela de Produtos.
+- Proteção do último gerente ativo e reativação de usuário.
+- Tela de erro para falha ao abrir o banco.
+- Fim do pisca nas telas de pedido, caixa e início.
+- Descarte de pedido pendente vazio ao sair.
+- Diálogos seguros com controllers próprios e erros inline.
+- Estorno baseado em `pedido_id` nos movimentos de estoque (banco v3).
+- Logins amigáveis por perfil na migração.
 
 O teste ponta a ponta cobre login, abertura do caixa, pedido com dois produtos vinculados ao estoque, pagamento, baixa única, dashboard, sangria e fechamento com diferença. Antes de distribuir, validar também a instalação e a migração de uma cópia real do banco legado em dispositivo/emulador.
 

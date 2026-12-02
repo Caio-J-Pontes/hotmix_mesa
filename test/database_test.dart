@@ -2,12 +2,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'package:hotmix_mesa/core/senha.dart';
+import 'package:hotmix_mesa/data/caixa_repo.dart';
 import 'package:hotmix_mesa/data/database.dart';
 
-Future<Database> abrirBancoV2() => databaseFactoryFfi.openDatabase(
+Future<Database> abrirBancoV3() => databaseFactoryFfi.openDatabase(
       inMemoryDatabasePath,
       options: OpenDatabaseOptions(
-        version: 2,
+        version: 3,
         onConfigure: (database) => database.execute('PRAGMA foreign_keys = ON'),
         onCreate: (database, version) =>
             AppDatabase.criarSchema(database, version),
@@ -18,12 +19,20 @@ void main() {
   setUpAll(sqfliteFfiInit);
 
   test('schema novo não cria tabelas legadas', () async {
-    final database = await abrirBancoV2();
+    final database = await abrirBancoV3();
     final tabelas = await database
         .rawQuery("SELECT name FROM sqlite_master WHERE type = 'table'");
     final usuarios = await database.query('usuarios');
     final estoque = await database.query('estoque');
     final produtos = await database.query('produtos');
+    final colunasMovimento =
+        await database.rawQuery('PRAGMA table_info(movimentos_estoque)');
+    final indicePedido = await database.query(
+      'sqlite_master',
+      columns: ['name'],
+      where: "type = 'index' AND name = ?",
+      whereArgs: ['ix_movimentos_estoque_pedido_id'],
+    );
 
     expect(tabelas.map((tabela) => tabela['name']), isNot(contains('mesas')));
     expect(
@@ -33,6 +42,9 @@ void main() {
         isNot(contains('itens_comanda')));
     expect(usuarios.map((usuario) => usuario['login']),
         containsAll(['gerente', 'caixa', 'estoquista', 'garcom']));
+    expect(colunasMovimento.map((coluna) => coluna['name']),
+        contains('pedido_id'));
+    expect(indicePedido, hasLength(1));
     for (final usuario in usuarios) {
       expect(
         verificarSenha('hotmix123', usuario['senha_hash'] as String),
@@ -182,6 +194,17 @@ void main() {
       4: 'garcom',
       5: 'garcom',
     });
+    final logins = {
+      for (final usuario in await database.query('usuarios'))
+        usuario['id']: usuario['login'],
+    };
+    expect(logins, {
+      1: 'gerente',
+      2: 'caixa',
+      3: 'estoquista',
+      4: 'garcom',
+      5: 'garcom_5',
+    });
     final movimento = (await database.query('movimentos_estoque')).single;
     expect(movimento['usuario_id'], 1);
     expect(
@@ -205,8 +228,136 @@ void main() {
     await database.close();
   });
 
+  test('migra movimentos de estoque v2 e vincula pedido pelo motivo', () async {
+    final database = await databaseFactoryFfi.openDatabase(
+      inMemoryDatabasePath,
+      options: OpenDatabaseOptions(
+        version: 2,
+        onConfigure: (database) => database.execute('PRAGMA foreign_keys = ON'),
+        onCreate: (database, version) async {
+          await database
+              .execute('CREATE TABLE usuarios(id INTEGER PRIMARY KEY)');
+          await database
+              .execute('CREATE TABLE estoque(id INTEGER PRIMARY KEY)');
+          await database
+              .execute('CREATE TABLE pedidos(id INTEGER PRIMARY KEY)');
+          await database.execute('''
+            CREATE TABLE movimentos_estoque(
+              id INTEGER PRIMARY KEY,
+              estoque_id INTEGER NOT NULL REFERENCES estoque(id),
+              usuario_id INTEGER NOT NULL REFERENCES usuarios(id),
+              tipo TEXT NOT NULL,
+              quantidade REAL NOT NULL,
+              motivo TEXT NOT NULL,
+              criado_em TEXT NOT NULL)
+          ''');
+          await database.insert('usuarios', {'id': 1});
+          await database.insert('estoque', {'id': 1});
+          await database.insert('pedidos', {'id': 7});
+          await database.insert('movimentos_estoque', {
+            'id': 1,
+            'estoque_id': 1,
+            'usuario_id': 1,
+            'tipo': 'saida',
+            'quantidade': 2.5,
+            'motivo': 'Pedido #7',
+            'criado_em': '2026-01-01T10:00:00.000',
+          });
+        },
+      ),
+    );
+    try {
+      await AppDatabase.migrarV2ParaV3(database);
+
+      final movimento = (await database.query('movimentos_estoque')).single;
+      expect(movimento['pedido_id'], 7);
+      expect(await database.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+    } finally {
+      await database.close();
+    }
+  });
+
+  test('migra caixa fechado sem valores de esperado e contado', () async {
+    final database = await databaseFactoryFfi.openDatabase(
+      inMemoryDatabasePath,
+      options: OpenDatabaseOptions(
+        version: 1,
+        onConfigure: (database) => database.execute('PRAGMA foreign_keys = ON'),
+        onCreate: (database, version) async {
+          const tabelas = [
+            '''CREATE TABLE usuarios(id INTEGER PRIMARY KEY, nome TEXT,
+              cargo TEXT)''',
+            '''CREATE TABLE estoque(id INTEGER PRIMARY KEY, nome TEXT,
+              quantidade REAL, minimo REAL, unidade TEXT)''',
+            '''CREATE TABLE produtos(id INTEGER PRIMARY KEY, nome TEXT,
+              categoria TEXT, preco REAL, emoji TEXT, ativo INTEGER)''',
+            'CREATE TABLE mesas(id INTEGER PRIMARY KEY, numero INTEGER)',
+            '''CREATE TABLE caixas(id INTEGER PRIMARY KEY, operador_id INTEGER,
+              fundo REAL, aberto_em TEXT, fechado_em TEXT, esperado REAL,
+              contado REAL, justificativa TEXT)''',
+            '''CREATE TABLE comandas(id INTEGER PRIMARY KEY, mesa_id INTEGER,
+              garcom_id INTEGER, pessoas INTEGER, status TEXT, aberta_em TEXT)''',
+            '''CREATE TABLE itens_comanda(id INTEGER PRIMARY KEY,
+              comanda_id INTEGER, produto_id INTEGER, quantidade INTEGER,
+              preco_unit REAL)''',
+            '''CREATE TABLE vendas(id INTEGER PRIMARY KEY, comanda_id INTEGER,
+              caixa_id INTEGER, total REAL, forma_pagamento TEXT, criado_em TEXT)''',
+            '''CREATE TABLE movimentos_estoque(id INTEGER PRIMARY KEY,
+              estoque_id INTEGER, tipo TEXT, quantidade REAL, criado_em TEXT)''',
+            '''CREATE TABLE movimentos_caixa(id INTEGER PRIMARY KEY,
+              caixa_id INTEGER, tipo TEXT, valor REAL, descricao TEXT,
+              criado_em TEXT)''',
+          ];
+          for (final sql in tabelas) {
+            await database.execute(sql);
+          }
+          await database.insert('usuarios', {
+            'id': 1,
+            'nome': 'Gerente Migrado',
+            'cargo': 'Gerente',
+          });
+          await database.insert('caixas', {
+            'id': 1,
+            'operador_id': 1,
+            'fundo': 25.0,
+            'aberto_em': '2026-01-01T10:00:00.000',
+            'fechado_em': '2026-01-01T18:00:00.000',
+            'esperado': null,
+            'contado': null,
+          });
+          await database.insert('comandas', {
+            'id': 1,
+            'garcom_id': 1,
+            'pessoas': 1,
+            'status': 'aberta',
+            'aberta_em': '2026-01-01T11:00:00.000',
+          });
+        },
+      ),
+    );
+    var conectadoAoSingleton = false;
+    try {
+      await AppDatabase.migrarBanco(database, 1, 2);
+      AppDatabase.instance.definirBancoTeste(database);
+      conectadoAoSingleton = true;
+
+      final fechados = await CaixaRepo().listarFechados();
+      expect(fechados, hasLength(1));
+      expect(fechados.single.esperadoCentavos, 2500);
+      expect(fechados.single.contadoCentavos, 2500);
+      expect(fechados.single.diferencaCentavos, 0);
+      expect(await database.query('pedidos'), hasLength(1));
+    } finally {
+      if (conectadoAoSingleton) {
+        await AppDatabase.instance.fechar();
+      } else {
+        await database.close();
+      }
+    }
+  });
+
   test('índice, FKs e CHECKs rejeitam dados inválidos', () async {
-    final database = await abrirBancoV2();
+    final database = await abrirBancoV3();
     Future<void> abrirCaixa() => database.insert('caixas', {
           'usuario_abertura_id': 1,
           'valor_inicial_centavos': 0,

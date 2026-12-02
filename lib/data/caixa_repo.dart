@@ -95,9 +95,9 @@ class CaixaFechado {
         fechadoEm: mapa['fechado_em'] == null
             ? null
             : DateTime.parse(mapa['fechado_em'] as String),
-        esperadoCentavos: mapa['valor_esperado_centavos'] as int,
-        contadoCentavos: mapa['valor_contado_centavos'] as int,
-        diferencaCentavos: mapa['diferenca_centavos'] as int,
+        esperadoCentavos: (mapa['valor_esperado_centavos'] as int?) ?? 0,
+        contadoCentavos: (mapa['valor_contado_centavos'] as int?) ?? 0,
+        diferencaCentavos: (mapa['diferenca_centavos'] as int?) ?? 0,
         justificativa: mapa['justificativa'] as String?,
       );
 }
@@ -204,8 +204,7 @@ class CaixaRepo {
           'diferenca_centavos': diferenca,
           'status': 'fechado',
           'fechado_em': DateTime.now().toIso8601String(),
-          'justificativa':
-              diferenca == 0 ? null : justificativa.trim(),
+          'justificativa': diferenca == 0 ? null : justificativa.trim(),
         },
         where: 'id = ?',
         whereArgs: [caixaId],

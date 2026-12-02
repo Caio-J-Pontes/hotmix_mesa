@@ -355,10 +355,10 @@ class _MovimentoSheetState extends State<_MovimentoSheet> {
         motivo: _motivo.text,
       );
       if (mounted) Navigator.pop(context, true);
-    } on StateError catch (e) {
+    } catch (e) {
       if (mounted) {
         setState(() {
-          _erro = e.message;
+          _erro = e is StateError ? e.message : 'Não foi possível salvar: $e';
           _salvando = false;
         });
       }
@@ -587,10 +587,10 @@ class _NovoItemSheetState extends State<_NovoItemSheet> {
       await EstoqueRepo()
           .criarItem(nome: _nome.text, quantidade: q, minimo: m, unidade: _un);
       if (mounted) Navigator.pop(context, true);
-    } on StateError catch (e) {
+    } catch (e) {
       if (mounted) {
         setState(() {
-          _erro = e.message;
+          _erro = e is StateError ? e.message : 'Não foi possível salvar: $e';
           _salvando = false;
         });
       }

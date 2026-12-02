@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../core/eventos.dart';
+import '../core/permissoes.dart';
 import '../core/sessao.dart';
 import '../core/theme.dart';
 import '../data/resumo_repo.dart';
@@ -74,15 +75,13 @@ class _InicioScreenState extends State<InicioScreen> {
     final data =
         '${_dias[hoje.weekday - 1]}-feira, ${hoje.day} de ${_meses[hoje.month - 1]} de ${hoje.year}';
     final usuario = Sessao.instancia.usuarioLogado.value;
+    final verFinanceiro = podeAcessar(usuario?.perfil ?? '', Recurso.caixa);
     return SafeArea(
       child: RefreshIndicator(
         onRefresh: _atualizar,
         child: FutureBuilder<ResumoInicio>(
           future: _futuro,
           builder: (context, snap) {
-            if (snap.connectionState != ConnectionState.done) {
-              return const Center(child: CircularProgressIndicator());
-            }
             if (snap.hasError) {
               return ListView(
                 padding: const EdgeInsets.all(24),
@@ -90,6 +89,9 @@ class _InicioScreenState extends State<InicioScreen> {
                   Text('Não foi possível carregar o resumo: ${snap.error}'),
                 ],
               );
+            }
+            if (!snap.hasData) {
+              return const Center(child: CircularProgressIndicator());
             }
             final resumo = snap.data!;
             return ListView(
@@ -103,35 +105,39 @@ class _InicioScreenState extends State<InicioScreen> {
                 const SizedBox(height: 4),
                 Text(data, style: const TextStyle(color: Colors.black54)),
                 const SizedBox(height: 16),
-                Container(
-                  padding: const EdgeInsets.all(18),
-                  decoration: BoxDecoration(
-                      color: Cores.verde,
-                      borderRadius: BorderRadius.circular(20)),
-                  child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text('Vendas hoje',
-                            style: TextStyle(color: Colors.white70)),
-                        const SizedBox(height: 6),
-                        Text(brl(resumo.vendasHojeCentavos),
-                            style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 30,
-                                fontWeight: FontWeight.w800)),
-                        const SizedBox(height: 4),
-                        Text('${resumo.pedidosHoje} pedidos concluídos',
-                            style: const TextStyle(color: Colors.white70)),
-                      ]),
-                ),
-                const SizedBox(height: 12),
+                if (verFinanceiro) ...[
+                  Container(
+                    padding: const EdgeInsets.all(18),
+                    decoration: BoxDecoration(
+                        color: Cores.verde,
+                        borderRadius: BorderRadius.circular(20)),
+                    child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text('Vendas hoje',
+                              style: TextStyle(color: Colors.white70)),
+                          const SizedBox(height: 6),
+                          Text(brl(resumo.vendasHojeCentavos),
+                              style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 30,
+                                  fontWeight: FontWeight.w800)),
+                          const SizedBox(height: 4),
+                          Text('${resumo.pedidosHoje} pedidos concluídos',
+                              style: const TextStyle(color: Colors.white70)),
+                        ]),
+                  ),
+                  const SizedBox(height: 12),
+                ],
                 Row(children: [
-                  _card('Caixa', resumo.caixaAberto ? 'Aberto' : 'Fechado'),
-                  const SizedBox(width: 12),
+                  if (verFinanceiro) ...[
+                    _card('Caixa', resumo.caixaAberto ? 'Aberto' : 'Fechado'),
+                    const SizedBox(width: 12),
+                  ],
                   _card('Estoque baixo', '${resumo.estoqueBaixo} itens',
                       cor: Cores.alerta),
                 ]),
-                if (resumo.caixaAberto) ...[
+                if (verFinanceiro && resumo.caixaAberto) ...[
                   const SizedBox(height: 8),
                   Card(
                     child: ListTile(
@@ -182,30 +188,32 @@ class _InicioScreenState extends State<InicioScreen> {
                     ]),
                   ),
                 ],
-                if (resumo.ultimoFechamento case final fechamento?) ...[
-                  const SizedBox(height: 16),
-                  Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text('Último fechamento',
-                              style: TextStyle(
-                                  fontWeight: FontWeight.w800,
-                                  color: Cores.verde)),
-                          const SizedBox(height: 8),
-                          Text(
-                              '${_dataHora(fechamento.fechadoEm)} • Caixa #${fechamento.id}'),
-                          _linha('Esperado', brl(fechamento.esperadoCentavos)),
-                          _linha('Contado', brl(fechamento.contadoCentavos)),
-                          _linha(
-                              'Diferença', brl(fechamento.diferencaCentavos)),
-                        ],
+                if (verFinanceiro)
+                  if (resumo.ultimoFechamento case final fechamento?) ...[
+                    const SizedBox(height: 16),
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text('Último fechamento',
+                                style: TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    color: Cores.verde)),
+                            const SizedBox(height: 8),
+                            Text(
+                                '${_dataHora(fechamento.fechadoEm)} • Caixa #${fechamento.id}'),
+                            _linha(
+                                'Esperado', brl(fechamento.esperadoCentavos)),
+                            _linha('Contado', brl(fechamento.contadoCentavos)),
+                            _linha(
+                                'Diferença', brl(fechamento.diferencaCentavos)),
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
               ],
             );
           },

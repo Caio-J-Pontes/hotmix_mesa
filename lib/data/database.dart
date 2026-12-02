@@ -14,10 +14,10 @@ class AppDatabase {
     final caminho = join(await getDatabasesPath(), 'hotmix.db');
     return openDatabase(
       caminho,
-      version: 2,
+      version: 3,
       onConfigure: (database) => database.execute('PRAGMA foreign_keys = ON'),
       onCreate: (database, version) => criarSchema(database, version),
-      onUpgrade: migrarBanco,
+      onUpgrade: atualizarBanco,
     );
   }
 
@@ -97,6 +97,7 @@ class AppDatabase {
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         estoque_id INTEGER NOT NULL REFERENCES estoque(id),
         usuario_id INTEGER NOT NULL REFERENCES usuarios(id),
+        pedido_id INTEGER REFERENCES pedidos(id),
         tipo TEXT NOT NULL CHECK(tipo IN ('entrada','saida')),
         quantidade REAL NOT NULL CHECK(quantidade > 0),
         motivo TEXT NOT NULL,
@@ -125,6 +126,7 @@ class AppDatabase {
       'CREATE INDEX ix_pagamentos_caixa_id ON pagamentos(caixa_id)',
       'CREATE INDEX ix_movimentos_estoque_estoque_id ON movimentos_estoque(estoque_id)',
       'CREATE INDEX ix_movimentos_estoque_usuario_id ON movimentos_estoque(usuario_id)',
+      'CREATE INDEX ix_movimentos_estoque_pedido_id ON movimentos_estoque(pedido_id)',
       'CREATE INDEX ix_movimentos_caixa_caixa_id ON movimentos_caixa(caixa_id)',
       'CREATE INDEX ix_movimentos_caixa_usuario_id ON movimentos_caixa(usuario_id)',
       "CREATE UNIQUE INDEX ux_caixa_aberto ON caixas(status) WHERE status = 'aberto'",
@@ -133,6 +135,33 @@ class AppDatabase {
       await database.execute(sql);
     }
     if (semear) await _semear(database);
+  }
+
+  static Future<void> atualizarBanco(Database db, int antiga, int nova) async {
+    if (nova != 3) throw StateError('Migração de banco não suportada.');
+    if (antiga == 1) {
+      await migrarBanco(db, 1, 2);
+      return;
+    }
+    if (antiga == 2) {
+      await migrarV2ParaV3(db);
+      return;
+    }
+    throw StateError('Migração de banco não suportada.');
+  }
+
+  static Future<void> migrarV2ParaV3(DatabaseExecutor db) async {
+    await db.execute(
+        'ALTER TABLE movimentos_estoque ADD COLUMN pedido_id INTEGER REFERENCES pedidos(id)');
+    await db.execute(
+        'CREATE INDEX ix_movimentos_estoque_pedido_id ON movimentos_estoque(pedido_id)');
+    await db.execute('''
+      UPDATE movimentos_estoque
+      SET pedido_id = CAST(substr(motivo, 9) AS INTEGER)
+      WHERE tipo = 'saida'
+        AND motivo LIKE 'Pedido #%'
+        AND CAST(substr(motivo, 9) AS INTEGER) IN (SELECT id FROM pedidos)
+    ''');
   }
 
   static Future<void> migrarBanco(
@@ -157,18 +186,24 @@ class AppDatabase {
       await database.execute('ALTER TABLE $tabela RENAME TO legado_$tabela');
     }
 
-    await criarSchema(database, 2, semear: false);
+    await criarSchema(database, 3, semear: false);
 
     final usuarios = await database.query('legado_usuarios');
     final perfilPorId = <int, String>{};
+    final loginsUsados = <String>{};
     for (final usuario in usuarios) {
       final id = usuario['id'] as int;
       final perfil = _perfilLegado(usuario['cargo'] as String?);
       perfilPorId[id] = perfil;
+      var login = perfil;
+      if (loginsUsados.contains(login)) login = '${perfil}_$id';
+      if (!loginsUsados.add(login)) {
+        throw StateError('Não foi possível gerar login para o usuário #$id.');
+      }
       await database.insert('usuarios', {
         'id': id,
         'nome': usuario['nome'],
-        'login': 'migrado_$id',
+        'login': login,
         'senha_hash': gerarHashSenha('hotmix123'),
         'perfil': perfil,
         'ativo': 1,
@@ -177,20 +212,31 @@ class AppDatabase {
     }
     if (usuarios.isEmpty) {
       await _semearUsuarios(database);
+      loginsUsados.addAll(['gerente', 'caixa', 'estoquista', 'garcom']);
       perfilPorId[1] = 'gerente';
     }
-    final gerenteId = perfilPorId.entries
-            .where((entrada) => entrada.value == 'gerente')
-            .map((entrada) => entrada.key)
-            .firstOrNull ??
-        await database.insert('usuarios', {
-          'nome': 'Gerente migrado',
-          'login': 'migrado_gerente',
-          'senha_hash': gerarHashSenha('hotmix123'),
-          'perfil': 'gerente',
-          'ativo': 1,
-          'criado_em': DateTime.now().toIso8601String(),
-        });
+    final gerenteExistenteId = perfilPorId.entries
+        .where((entrada) => entrada.value == 'gerente')
+        .map((entrada) => entrada.key)
+        .firstOrNull;
+    late final int gerenteId;
+    if (gerenteExistenteId != null) {
+      gerenteId = gerenteExistenteId;
+    } else {
+      final loginGerente =
+          loginsUsados.contains('gerente') ? 'gerente_migrado' : 'gerente';
+      if (!loginsUsados.add(loginGerente)) {
+        throw StateError('Não foi possível gerar login para o gerente.');
+      }
+      gerenteId = await database.insert('usuarios', {
+        'nome': 'Gerente migrado',
+        'login': loginGerente,
+        'senha_hash': gerarHashSenha('hotmix123'),
+        'perfil': 'gerente',
+        'ativo': 1,
+        'criado_em': DateTime.now().toIso8601String(),
+      });
+    }
 
     final estoqueLegado = await database.query('legado_estoque');
     final estoquePorNome = <String, int>{};
@@ -243,23 +289,28 @@ class AppDatabase {
       final abertoEm = caixa['aberto_em'] as String;
       final aberto =
           caixa['fechado_em'] == null && caixasAbertos.last['id'] == id;
-      final esperado = caixa['esperado'] == null
+      final esperadoLegado = caixa['esperado'] == null
           ? null
           : _reaisParaCentavos(caixa['esperado']);
-      final contado = caixa['contado'] == null
+      final contadoLegado = caixa['contado'] == null
           ? null
           : _reaisParaCentavos(caixa['contado']);
+      final valorInicialCentavos = _reaisParaCentavos(caixa['fundo'] ?? 0);
+      final esperado =
+          aberto ? esperadoLegado : esperadoLegado ?? valorInicialCentavos;
+      final contado = aberto ? contadoLegado : contadoLegado ?? esperado;
       final convertido = <String, Object?>{
         'id': id,
         'usuario_abertura_id': caixa['operador_id'] ?? gerenteId,
         'usuario_fechamento_id': caixa['fechado_em'] == null
             ? null
             : caixa['operador_id'] ?? gerenteId,
-        'valor_inicial_centavos': _reaisParaCentavos(caixa['fundo'] ?? 0),
+        'valor_inicial_centavos': valorInicialCentavos,
         'valor_esperado_centavos': esperado,
         'valor_contado_centavos': contado,
-        'diferenca_centavos':
-            esperado == null || contado == null ? null : contado - esperado,
+        'diferenca_centavos': aberto && (esperado == null || contado == null)
+            ? null
+            : contado! - esperado!,
         'status': aberto ? 'aberto' : 'fechado',
         'aberto_em': abertoEm,
         'fechado_em': aberto ? null : caixa['fechado_em'] ?? abertoEm,
@@ -495,8 +546,4 @@ class AppDatabase {
       });
     }
   }
-}
-
-extension _FirstOrNull<T> on Iterable<T> {
-  T? get firstOrNull => isEmpty ? null : first;
 }

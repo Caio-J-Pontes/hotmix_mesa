@@ -102,9 +102,9 @@ class ResumoRepo {
           id: caixa['id'] as int,
           abertoEm: DateTime.parse(caixa['aberto_em'] as String),
           fechadoEm: DateTime.parse(fechadoEm),
-          esperadoCentavos: caixa['valor_esperado_centavos'] as int,
-          contadoCentavos: caixa['valor_contado_centavos'] as int,
-          diferencaCentavos: caixa['diferenca_centavos'] as int,
+          esperadoCentavos: (caixa['valor_esperado_centavos'] as int?) ?? 0,
+          contadoCentavos: (caixa['valor_contado_centavos'] as int?) ?? 0,
+          diferencaCentavos: (caixa['diferenca_centavos'] as int?) ?? 0,
         );
       }
     }

@@ -1,6 +1,6 @@
 # Banco de dados
 
-O aplicativo usa SQLite local no arquivo `hotmix.db`, com `sqflite`. O schema atual e a versao 2. A configuracao da conexao ativa `PRAGMA foreign_keys = ON`; a inicializacao cria o schema e popula dados ficticios, e a atualizacao de v1 para v2 e executada pela migracao do banco.
+O aplicativo usa SQLite local no arquivo `hotmix.db`, com `sqflite`. O schema atual e a versao 3. A configuracao da conexao ativa `PRAGMA foreign_keys = ON`; a inicializacao cria o schema e popula dados ficticios, e a atualizacao do banco e executada pela migracao correspondente a versao antiga.
 
 ## Diagrama entidade-relacionamento
 
@@ -77,6 +77,7 @@ erDiagram
         INTEGER id PK
         INTEGER estoque_id FK
         INTEGER usuario_id FK
+        INTEGER pedido_id FK
         TEXT tipo
         REAL quantidade
         TEXT motivo
@@ -100,6 +101,7 @@ erDiagram
     USUARIOS ||--o{ MOVIMENTOS_CAIXA : registra
     ESTOQUE o|--o{ PRODUTOS : vincula
     ESTOQUE ||--o{ MOVIMENTOS_ESTOQUE : movimenta
+    PEDIDOS o|--o{ MOVIMENTOS_ESTOQUE : gera
     PEDIDOS ||--o{ ITENS_PEDIDO : contem
     PRODUTOS ||--o{ ITENS_PEDIDO : compoe
     PEDIDOS ||--o| PAGAMENTOS : recebe
@@ -116,7 +118,7 @@ erDiagram
 - `itens_pedido`: quantidade positiva, preco unitario congelado em centavos, subtotal nao negativo; excluir um pedido remove seus itens (`ON DELETE CASCADE`).
 - `pagamentos`: uma linha no maximo por pedido (`pedido_id` unico); forma limitada a dinheiro, pix, debito ou credito; valor positivo; status `confirmado` ou `estornado`.
 - `caixas`: status `aberto` ou `fechado`; valores monetarios em centavos. O indice unico parcial `ux_caixa_aberto` impede mais de um caixa aberto.
-- `movimentos_estoque`: tipos `entrada` ou `saida`, quantidade positiva e motivo obrigatorio.
+- `movimentos_estoque`: tipos `entrada` ou `saida`, quantidade positiva e motivo obrigatorio; `pedido_id` e opcional e vincula ao pedido as baixas de estoque feitas pela venda.
 - `movimentos_caixa`: tipos `entrada`, `saida` ou `sangria`, valor positivo e descricao obrigatoria.
 
 As chaves estrangeiras possuem indices para consulta e integridade referencial. `UNIQUE` em `usuarios.login` e `pagamentos.pedido_id` tambem cria indices unicos. Todos os status, tipos e formas de pagamento sao limitados por `CHECK` no schema.
@@ -126,7 +128,7 @@ As chaves estrangeiras possuem indices para consulta e integridade referencial. 
 - Campos monetarios terminados em `_centavos` sao `INTEGER`; por exemplo, R$ 12,50 e armazenado como `1250`.
 - Estoque e `REAL`; datas sao texto ISO-8601.
 - Finalizar pedido recalcula o total dos itens e, numa unica transacao, baixa o estoque aplicavel, grava o pagamento e conclui o pedido. Falha de saldo ou de caixa reverte a operacao.
-- Estornar pedido concluido atualiza pagamento, pedido e estoque numa transacao. Apenas gerente pode estornar, e o caixa original precisa continuar aberto.
+- Estornar pedido concluido atualiza pagamento, pedido e estoque numa transacao. Apenas gerente pode estornar, e o caixa original precisa continuar aberto. A reposicao usa as quantidades das saidas vinculadas ao pedido, sem depender do vinculo ou consumo atual do produto.
 - O caixa esperado e calculado como fundo inicial + pagamentos em dinheiro confirmados + entradas manuais - saidas - sangrias. Pix e cartoes nao afetam o dinheiro fisico.
 
 ## Permissoes e consultas
@@ -142,7 +144,9 @@ A navegacao oculta os recursos nao autorizados e as telas tambem validam o perfi
 
 ## Migracao e testes
 
-A versao 1 e migrada para a versao 2 durante a abertura do banco. Dados financeiros legados em reais sao arredondados para centavos; as contas antigas recebem login `migrado_<id>` e senha inicial de desenvolvimento `hotmix123`. A migracao ocorre no callback de upgrade do SQLite.
+A versao 1 migra diretamente para o schema atual v3: os dados financeiros legados em reais sao arredondados para centavos; o primeiro usuario migrado de cada perfil recebe o login do proprio perfil (`gerente`, `caixa`, `estoquista` ou `garcom`), e os demais recebem `<perfil>_<id>` (por exemplo, `garcom_5`). Se for necessario criar um gerente de fallback, o login sera `gerente` quando estiver livre ou `gerente_migrado`. As contas migradas recebem a senha inicial de desenvolvimento `hotmix123`.
+
+A migracao v2 para v3 adiciona `movimentos_estoque.pedido_id` e seu indice. Saidas cujo motivo segue o formato `Pedido #N` recebem o vinculo quando o pedido `N` existe. Esse historico permite estornar exatamente as quantidades baixadas, mesmo que o produto tenha mudado de estoque vinculado ou consumo por unidade.
 
 Os testes usam bancos em memoria via `sqflite_common_ffi` e cobrem schema, constraints, migracao de dados, repositórios e regras de negocio:
 

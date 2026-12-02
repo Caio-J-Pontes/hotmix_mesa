@@ -2,8 +2,21 @@ name: Build APK
 on:
   push:
   workflow_dispatch:
+permissions:
+  contents: read
 jobs:
-  build:
+  testes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze --no-fatal-infos
+      - run: flutter test
+  apk:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -14,10 +27,11 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-      - run: flutter create --org br.hotmix --project-name hotmix_mesa .
+          cache: true
       - run: flutter pub get
       - run: flutter build apk --release
       - uses: actions/upload-artifact@v4
         with:
           name: hotmix-apk
           path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error

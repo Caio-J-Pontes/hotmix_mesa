@@ -26,55 +26,10 @@ class _UsuariosScreenState extends State<UsuariosScreen> {
   }
 
   Future<void> _alterarSenha(Usuario usuario) async {
-    final senha = TextEditingController();
-    final confirmar = TextEditingController();
     final alterado = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text('Trocar senha de ${usuario.nome}'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: senha,
-              obscureText: true,
-              decoration: const InputDecoration(labelText: 'Nova senha'),
-            ),
-            TextField(
-              controller: confirmar,
-              obscureText: true,
-              decoration: const InputDecoration(labelText: 'Confirmar senha'),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('Cancelar')),
-          FilledButton(
-            onPressed: () async {
-              if (senha.text != confirmar.text) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('As senhas não conferem.')));
-                return;
-              }
-              try {
-                await UsuarioRepo().alterarSenha(usuario.id, senha.text);
-                if (context.mounted) Navigator.pop(context, true);
-              } catch (erro) {
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                      content: Text('Não foi possível trocar: $erro')));
-                }
-              }
-            },
-            child: const Text('Salvar'),
-          ),
-        ],
-      ),
+      builder: (_) => _DialogoSenha(usuario: usuario),
     );
-    senha.dispose();
-    confirmar.dispose();
     if (alterado == true && mounted) {
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('Senha atualizada.')));
@@ -82,6 +37,13 @@ class _UsuariosScreenState extends State<UsuariosScreen> {
   }
 
   Future<void> _desativar(Usuario usuario) async {
+    if (usuario.id == Sessao.instancia.usuarioLogado.value?.id) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+            content: Text('Você não pode desativar o próprio usuário.')),
+      );
+      return;
+    }
     final confirmar = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -100,6 +62,18 @@ class _UsuariosScreenState extends State<UsuariosScreen> {
     if (confirmar != true) return;
     try {
       await UsuarioRepo().desativar(usuario.id);
+      _recarregar();
+    } catch (erro) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Não foi possível: $erro')));
+      }
+    }
+  }
+
+  Future<void> _reativar(Usuario usuario) async {
+    try {
+      await UsuarioRepo().reativar(usuario.id);
       _recarregar();
     } catch (erro) {
       if (mounted) {
@@ -152,19 +126,27 @@ class _UsuariosScreenState extends State<UsuariosScreen> {
                   subtitle: Text(
                       '${usuario.login} • ${_perfil(usuario.perfil)}${usuario.ativo ? '' : ' • Inativo'}'),
                   trailing: PopupMenuButton<String>(
-                    enabled: usuario.ativo,
                     onSelected: (acao) {
-                      if (acao == 'editar') _abrirFormulario(usuario: usuario);
+                      if (acao == 'reativar') _reativar(usuario);
+                      if (acao == 'editar') {
+                        _abrirFormulario(usuario: usuario);
+                      }
                       if (acao == 'senha') _alterarSenha(usuario);
                       if (acao == 'desativar') _desativar(usuario);
                     },
-                    itemBuilder: (_) => const [
-                      PopupMenuItem(value: 'editar', child: Text('Editar')),
-                      PopupMenuItem(
-                          value: 'senha', child: Text('Trocar senha')),
-                      PopupMenuItem(
-                          value: 'desativar', child: Text('Desativar')),
-                    ],
+                    itemBuilder: (_) => usuario.ativo
+                        ? const [
+                            PopupMenuItem(
+                                value: 'editar', child: Text('Editar')),
+                            PopupMenuItem(
+                                value: 'senha', child: Text('Trocar senha')),
+                            PopupMenuItem(
+                                value: 'desativar', child: Text('Desativar')),
+                          ]
+                        : const [
+                            PopupMenuItem(
+                                value: 'reativar', child: Text('Reativar')),
+                          ],
                   ),
                 ),
               );
@@ -225,6 +207,13 @@ class _FormularioUsuarioState extends State<_FormularioUsuario> {
           login: _login.text,
           perfil: _perfil,
         );
+        if (widget.usuario!.id == Sessao.instancia.usuarioLogado.value?.id) {
+          final atualizado = await repo.buscarPorId(widget.usuario!.id);
+          if (atualizado == null) {
+            throw StateError('Usuário não encontrado.');
+          }
+          Sessao.instancia.iniciar(atualizado);
+        }
       }
       if (mounted) Navigator.pop(context, true);
     } catch (erro) {
@@ -264,9 +253,12 @@ class _FormularioUsuarioState extends State<_FormularioUsuario> {
                       value: 'estoquista', child: Text('Estoquista')),
                   DropdownMenuItem(value: 'garcom', child: Text('Garçom')),
                 ],
-                onChanged: (valor) {
-                  if (valor != null) setState(() => _perfil = valor);
-                },
+                onChanged: widget.usuario?.id ==
+                        Sessao.instancia.usuarioLogado.value?.id
+                    ? null
+                    : (valor) {
+                        if (valor != null) setState(() => _perfil = valor);
+                      },
               ),
             ],
           ),
@@ -278,6 +270,87 @@ class _FormularioUsuarioState extends State<_FormularioUsuario> {
           FilledButton(
               onPressed: _salvando ? null : _salvar,
               child: const Text('Salvar')),
+        ],
+      );
+}
+
+class _DialogoSenha extends StatefulWidget {
+  final Usuario usuario;
+
+  const _DialogoSenha({required this.usuario});
+
+  @override
+  State<_DialogoSenha> createState() => _DialogoSenhaState();
+}
+
+class _DialogoSenhaState extends State<_DialogoSenha> {
+  final _senha = TextEditingController();
+  final _confirmar = TextEditingController();
+  String? _erro;
+  bool _salvando = false;
+
+  @override
+  void dispose() {
+    _senha.dispose();
+    _confirmar.dispose();
+    super.dispose();
+  }
+
+  Future<void> _salvar() async {
+    if (_senha.text != _confirmar.text) {
+      setState(() => _erro = 'As senhas não conferem.');
+      return;
+    }
+    setState(() {
+      _erro = null;
+      _salvando = true;
+    });
+    try {
+      await UsuarioRepo().alterarSenha(widget.usuario.id, _senha.text);
+      if (mounted) Navigator.pop(context, true);
+    } catch (erro) {
+      if (mounted) {
+        setState(() {
+          _erro = erro is StateError
+              ? erro.message
+              : 'Não foi possível trocar a senha: $erro';
+          _salvando = false;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: Text('Trocar senha de ${widget.usuario.nome}'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: _senha,
+              obscureText: true,
+              decoration: const InputDecoration(labelText: 'Nova senha'),
+            ),
+            TextField(
+              controller: _confirmar,
+              obscureText: true,
+              decoration: const InputDecoration(labelText: 'Confirmar senha'),
+            ),
+            if (_erro != null) ...[
+              const SizedBox(height: 8),
+              Text(_erro!, style: const TextStyle(color: Cores.erro)),
+            ],
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: _salvando ? null : () => Navigator.pop(context, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: _salvando ? null : _salvar,
+            child: const Text('Salvar'),
+          ),
         ],
       );
 }

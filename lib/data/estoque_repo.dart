@@ -85,6 +85,7 @@ class EstoqueRepo {
     required double quantidade,
     required int usuarioId,
     required String motivo,
+    int? pedidoId,
     Transaction? transaction,
   }) async {
     if (!quantidade.isFinite || quantidade <= 0) {
@@ -101,6 +102,7 @@ class EstoqueRepo {
         quantidade: quantidade,
         usuarioId: usuarioId,
         motivo: motivo,
+        pedidoId: pedidoId,
       );
       return;
     }
@@ -113,6 +115,7 @@ class EstoqueRepo {
           quantidade: quantidade,
           usuarioId: usuarioId,
           motivo: motivo,
+          pedidoId: pedidoId,
         ));
     notificarMudanca();
   }
@@ -124,6 +127,7 @@ class EstoqueRepo {
     required double quantidade,
     required int usuarioId,
     required String motivo,
+    int? pedidoId,
   }) async {
     final rows = await executor.query(
       'estoque',
@@ -149,6 +153,7 @@ class EstoqueRepo {
     await executor.insert('movimentos_estoque', {
       'estoque_id': estoqueId,
       'usuario_id': usuarioId,
+      'pedido_id': pedidoId,
       'tipo': tipo,
       'quantidade': quantidade,
       'motivo': motivo.trim().isEmpty ? 'Ajuste manual' : motivo.trim(),

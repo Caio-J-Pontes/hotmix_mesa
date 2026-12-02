@@ -91,6 +91,34 @@ class PedidoRepo {
     return id;
   }
 
+  Future<bool> descartarSeVazio(int pedidoId) async {
+    final database = await AppDatabase.instance.db;
+    var descartado = false;
+    await database.transaction((txn) async {
+      final pedidos = await txn.rawQuery('''
+        SELECT 1
+        FROM pedidos p
+        WHERE p.id = ? AND p.status = 'pendente'
+          AND NOT EXISTS (
+            SELECT 1 FROM itens_pedido i WHERE i.pedido_id = p.id
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM pagamentos pg WHERE pg.pedido_id = p.id
+          )
+        LIMIT 1
+      ''', [pedidoId]);
+      if (pedidos.isEmpty) return;
+      descartado = await txn.delete(
+            'pedidos',
+            where: "id = ? AND status = 'pendente'",
+            whereArgs: [pedidoId],
+          ) >
+          0;
+    });
+    if (descartado) notificarMudanca();
+    return descartado;
+  }
+
   Future<List<Pedido>> listar({
     String? status,
     DateTime? inicio,
@@ -414,6 +442,7 @@ class PedidoRepo {
           quantidade: quantidade,
           usuarioId: usuarioId,
           motivo: 'Pedido #$pedidoId',
+          pedidoId: pedidoId,
           transaction: txn,
         );
       }
@@ -484,35 +513,20 @@ class PedidoRepo {
         throw StateError('O caixa do pagamento já está fechado.');
       }
 
-      final itens = await txn.rawQuery('''
-        SELECT i.quantidade, p.nome, p.estoque_id, p.consumo_por_unidade
-        FROM itens_pedido i
-        JOIN produtos p ON p.id = i.produto_id
-        WHERE i.pedido_id = ?
+      final baixasEstoque = await txn.rawQuery('''
+        SELECT estoque_id, SUM(quantidade) AS qtd
+        FROM movimentos_estoque
+        WHERE pedido_id = ? AND tipo = 'saida'
+        GROUP BY estoque_id
       ''', [pedidoId]);
-      for (final item in itens) {
-        final estoqueId = item['estoque_id'] as int?;
-        if (estoqueId == null) continue;
-        final quantidade = (item['quantidade'] as num).toDouble() *
-            (item['consumo_por_unidade'] as num).toDouble();
-        if (!quantidade.isFinite || quantidade <= 0) {
-          throw StateError('Quantidade inválida para ${item['nome']}.');
-        }
-        final estoques = await txn.query(
-          'estoque',
-          where: 'id = ?',
-          whereArgs: [estoqueId],
-          limit: 1,
-        );
-        if (estoques.isEmpty) {
-          throw StateError('Estoque vinculado a ${item['nome']} não existe.');
-        }
+      for (final baixa in baixasEstoque) {
         await estoqueRepo.registrarMovimento(
-          estoqueId: estoqueId,
+          estoqueId: baixa['estoque_id'] as int,
           tipo: 'entrada',
-          quantidade: quantidade,
+          quantidade: (baixa['qtd'] as num).toDouble(),
           usuarioId: usuarioId,
           motivo: 'Estorno pedido #$pedidoId',
+          pedidoId: pedidoId,
           transaction: txn,
         );
       }

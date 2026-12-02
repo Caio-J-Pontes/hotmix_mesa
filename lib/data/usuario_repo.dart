@@ -1,3 +1,5 @@
+import 'package:sqflite/sqflite.dart';
+
 import '../core/eventos.dart';
 import '../core/senha.dart';
 import 'database.dart';
@@ -126,6 +128,12 @@ class UsuarioRepo {
       final atual = await txn.query('usuarios',
           where: 'id = ?', whereArgs: [id], limit: 1);
       if (atual.isEmpty) throw StateError('Usuário não encontrado.');
+      if (atual.first['perfil'] == 'gerente' &&
+          atual.first['ativo'] == 1 &&
+          perfil != 'gerente' &&
+          await _outrosGerentesAtivos(txn, id) == 0) {
+        throw StateError('O sistema precisa de pelo menos um gerente ativo.');
+      }
       final duplicado = await txn.query('usuarios',
           where: 'login = ? AND id != ?',
           whereArgs: [loginLimpo, id],
@@ -158,14 +166,48 @@ class UsuarioRepo {
 
   Future<void> desativar(int id) async {
     final database = await AppDatabase.instance.db;
+    await database.transaction((txn) async {
+      final usuarios = await txn.query(
+        'usuarios',
+        where: 'id = ? AND ativo = 1',
+        whereArgs: [id],
+        limit: 1,
+      );
+      if (usuarios.isEmpty) {
+        throw StateError('Usuário ativo não encontrado.');
+      }
+      if (usuarios.first['perfil'] == 'gerente' &&
+          await _outrosGerentesAtivos(txn, id) == 0) {
+        throw StateError('Não é possível desativar o único gerente ativo.');
+      }
+      await txn.update(
+        'usuarios',
+        {'ativo': 0},
+        where: 'id = ? AND ativo = 1',
+        whereArgs: [id],
+      );
+    });
+    notificarMudanca();
+  }
+
+  Future<void> reativar(int id) async {
+    final database = await AppDatabase.instance.db;
     final alterados = await database.update(
       'usuarios',
-      {'ativo': 0},
-      where: 'id = ? AND ativo = 1',
+      {'ativo': 1},
+      where: 'id = ? AND ativo = 0',
       whereArgs: [id],
     );
-    if (alterados == 0) throw StateError('Usuário ativo não encontrado.');
+    if (alterados == 0) throw StateError('Usuário inativo não encontrado.');
     notificarMudanca();
+  }
+
+  Future<int> _outrosGerentesAtivos(DatabaseExecutor e, int idIgnorado) async {
+    final linhas = await e.rawQuery(
+      "SELECT COUNT(*) AS total FROM usuarios WHERE perfil = 'gerente' AND ativo = 1 AND id != ?",
+      [idIgnorado],
+    );
+    return (linhas.first['total'] as num).toInt();
   }
 
   void _validarCampos(String nome, String login, String perfil) {

@@ -25,9 +25,8 @@ class _ProdutosScreenState extends State<ProdutosScreen> {
     super.dispose();
   }
 
-  void _recarregar() =>
-      setState(() => _produtos = ProdutoRepo().listar(
-          busca: _busca.text, ativo: _filtroAtivo));
+  void _recarregar() => setState(() => _produtos =
+      ProdutoRepo().listar(busca: _busca.text, ativo: _filtroAtivo));
 
   Future<void> _editar({Produto? produto}) async {
     final salvo = await showModalBottomSheet<bool>(
@@ -38,8 +37,8 @@ class _ProdutosScreenState extends State<ProdutosScreen> {
     );
     if (salvo == true && mounted) {
       _recarregar();
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('Produto salvo.')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Produto salvo.')));
     }
   }
 
@@ -77,10 +76,21 @@ class _ProdutosScreenState extends State<ProdutosScreen> {
   Widget build(BuildContext context) {
     final perfil = Sessao.instancia.usuarioLogado.value?.perfil ?? '';
     if (!podeAcessar(perfil, Recurso.produtos)) {
-      return const SafeArea(
-          child: Center(child: Text('Seu perfil não pode acessar produtos.')));
+      return Scaffold(
+        appBar: AppBar(title: const Text('Produtos')),
+        body: const Center(
+          child: Text('Seu perfil não pode acessar produtos.'),
+        ),
+      );
     }
-    return SafeArea(
+    return Scaffold(
+      appBar: AppBar(title: const Text('Produtos')),
+      floatingActionButton: FloatingActionButton(
+        tooltip: 'Novo produto',
+        onPressed: () => _editar(),
+        child: const Icon(Icons.add),
+      ),
+      body: SafeArea(
         child: FutureBuilder<List<Produto>>(
           future: _produtos,
           builder: (context, snap) {
@@ -92,23 +102,8 @@ class _ProdutosScreenState extends State<ProdutosScreen> {
             }
             final produtos = snap.data!;
             return ListView(
-              padding: const EdgeInsets.all(20),
+              padding: const EdgeInsets.fromLTRB(20, 20, 20, 88),
               children: [
-                Row(children: [
-                  const Expanded(
-                    child: Text('Produtos',
-                        style: TextStyle(
-                            fontSize: 26,
-                            fontWeight: FontWeight.w800,
-                            color: Cores.verde)),
-                  ),
-                  IconButton.filled(
-                    onPressed: () => _editar(),
-                    icon: const Icon(Icons.add),
-                    tooltip: 'Novo produto',
-                  ),
-                ]),
-                const SizedBox(height: 12),
                 TextField(
                   controller: _busca,
                   onChanged: (_) => _recarregar(),
@@ -184,7 +179,8 @@ class _ProdutosScreenState extends State<ProdutosScreen> {
             );
           },
         ),
-      );
+      ),
+    );
   }
 }
 
@@ -232,8 +228,7 @@ class _FormularioProdutoState extends State<_FormularioProduto> {
 
   Future<void> _salvar() async {
     final preco = converterParaCentavos(_preco.text);
-    final consumo =
-        double.tryParse(_consumo.text.trim().replaceAll(',', '.'));
+    final consumo = double.tryParse(_consumo.text.trim().replaceAll(',', '.'));
     if (_nome.text.trim().isEmpty || _categoria.text.trim().isEmpty) {
       setState(() => _erro = 'Informe o nome e a categoria.');
       return;
@@ -303,7 +298,10 @@ class _FormularioProdutoState extends State<_FormularioProduto> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text(widget.produto == null ? 'Novo produto' : 'Editar produto',
+                  Text(
+                      widget.produto == null
+                          ? 'Novo produto'
+                          : 'Editar produto',
                       style: const TextStyle(
                           fontSize: 18,
                           fontWeight: FontWeight.w800,
@@ -327,7 +325,8 @@ class _FormularioProdutoState extends State<_FormularioProduto> {
                   ),
                   TextField(
                     controller: _emoji,
-                    decoration: const InputDecoration(labelText: 'Emoji (opcional)'),
+                    decoration:
+                        const InputDecoration(labelText: 'Emoji (opcional)'),
                   ),
                   const SizedBox(height: 8),
                   DropdownButtonFormField<int?>(
@@ -355,8 +354,7 @@ class _FormularioProdutoState extends State<_FormularioProduto> {
                     ),
                   if (_erro != null) ...[
                     const SizedBox(height: 8),
-                    Text(_erro!,
-                        style: const TextStyle(color: Cores.erro)),
+                    Text(_erro!, style: const TextStyle(color: Cores.erro)),
                   ],
                   const SizedBox(height: 16),
                   FilledButton(

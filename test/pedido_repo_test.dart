@@ -12,7 +12,7 @@ void main() {
     database = await databaseFactoryFfi.openDatabase(
       inMemoryDatabasePath,
       options: OpenDatabaseOptions(
-        version: 2,
+        version: 3,
         onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
         onCreate: (db, version) => AppDatabase.criarSchema(db, version),
       ),
@@ -135,5 +135,36 @@ void main() {
     expect(pedido.subtotalCentavos, 4800);
     expect(pedido.totalCentavos, 4800);
     expect((await repo.itens(pedidoId)).map((item) => item.produtoId), [2]);
+  });
+
+  test('descarta pedido pendente sem itens ou pagamentos', () async {
+    final repo = PedidoRepo();
+    final pedidoId = await repo.criar(usuarioId: 1);
+
+    expect(await repo.descartarSeVazio(pedidoId), isTrue);
+    expect(await repo.buscar(pedidoId), isNull);
+  });
+
+  test('não descarta pedido vazio com item, concluído ou cancelado', () async {
+    final repo = PedidoRepo();
+    final comItem = await repo.criar(usuarioId: 1);
+    await repo.adicionarItem(pedidoId: comItem, produtoId: 1);
+    expect(await repo.descartarSeVazio(comItem), isFalse);
+    expect(await repo.buscar(comItem), isNotNull);
+
+    final concluido = await repo.criar(usuarioId: 1);
+    await database.update(
+      'pedidos',
+      {'status': 'concluido'},
+      where: 'id = ?',
+      whereArgs: [concluido],
+    );
+    expect(await repo.descartarSeVazio(concluido), isFalse);
+    expect(await repo.buscar(concluido), isNotNull);
+
+    final cancelado = await repo.criar(usuarioId: 1);
+    await repo.cancelar(cancelado);
+    expect(await repo.descartarSeVazio(cancelado), isFalse);
+    expect(await repo.buscar(cancelado), isNotNull);
   });
 }

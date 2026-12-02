@@ -14,8 +14,49 @@ import 'screens/pedidos_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await AppDatabase.instance.db; // cria e popula o banco na 1ª execução
-  runApp(const HotMixApp());
+  Object? erro;
+  try {
+    await AppDatabase.instance.db;
+  } catch (e) {
+    erro = e;
+  }
+  runApp(erro == null ? const HotMixApp() : ErroInicializacaoApp(erro: erro));
+}
+
+class ErroInicializacaoApp extends StatelessWidget {
+  final Object erro;
+
+  const ErroInicializacaoApp({super.key, required this.erro});
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+        theme: temaApp(),
+        home: Scaffold(
+          body: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.error_outline, size: 48),
+                  const SizedBox(height: 16),
+                  const Text(
+                    'Não foi possível abrir o banco de dados',
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Feche e abra o aplicativo novamente. Se o erro continuar, reinstale o aplicativo.',
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 12),
+                  SelectableText('$erro'),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
 }
 
 class HotMixApp extends StatelessWidget {

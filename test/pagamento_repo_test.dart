@@ -19,7 +19,7 @@ void main() {
     database = await databaseFactoryFfi.openDatabase(
       inMemoryDatabasePath,
       options: OpenDatabaseOptions(
-        version: 2,
+        version: 3,
         onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
         onCreate: (db, version) => AppDatabase.criarSchema(db, version),
       ),
@@ -169,6 +169,122 @@ void main() {
     expect((await repo.buscar(pedidoId))?.status, 'pendente');
     expect(await database.query('pagamentos'), isEmpty);
     expect(await database.query('movimentos_estoque'), isEmpty);
+  });
+
+  test('estorno repõe a baixa original após alterar o produto', () async {
+    await _abrirCaixa(database);
+    final repo = PedidoRepo();
+    final pedidoId = await repo.criar(usuarioId: 1);
+    await repo.adicionarItem(pedidoId: pedidoId, produtoId: 3, quantidade: 2);
+    final estoqueId = (await database.query(
+      'produtos',
+      columns: ['estoque_id'],
+      where: 'id = ?',
+      whereArgs: [3],
+    ))
+        .single['estoque_id'] as int;
+    final saldoInicial = (await database.query(
+      'estoque',
+      columns: ['quantidade'],
+      where: 'id = ?',
+      whereArgs: [estoqueId],
+    ))
+        .single['quantidade'] as double;
+
+    await repo.finalizarPedido(
+      pedidoId: pedidoId,
+      usuarioId: 1,
+      perfil: 'gerente',
+      formaPagamento: 'pix',
+    );
+    await database.update(
+      'produtos',
+      {'consumo_por_unidade': 5.0, 'estoque_id': null},
+      where: 'id = ?',
+      whereArgs: [3],
+    );
+
+    await repo.estornarPedido(
+      pedidoId: pedidoId,
+      usuarioId: 1,
+      perfil: 'gerente',
+    );
+
+    final saldoFinal = (await database.query(
+      'estoque',
+      columns: ['quantidade'],
+      where: 'id = ?',
+      whereArgs: [estoqueId],
+    ))
+        .single['quantidade'];
+    expect(saldoFinal, saldoInicial);
+    final movimentos = await database.query(
+      'movimentos_estoque',
+      where: 'pedido_id = ?',
+      whereArgs: [pedidoId],
+      orderBy: 'id',
+    );
+    expect(movimentos, hasLength(2));
+    expect(
+        movimentos.map((movimento) => movimento['tipo']), ['saida', 'entrada']);
+    expect(movimentos.map((movimento) => movimento['quantidade']), [2.0, 2.0]);
+  });
+
+  test('estorno não movimenta estoque vinculado depois da venda', () async {
+    await _abrirCaixa(database);
+    final repo = PedidoRepo();
+    final pedidoId = await repo.criar(usuarioId: 1);
+    await repo.adicionarItem(pedidoId: pedidoId, produtoId: 1);
+    final estoqueId = (await database.query(
+      'estoque',
+      columns: ['id'],
+      where: 'nome = ?',
+      whereArgs: ['Refrigerante'],
+    ))
+        .single['id'] as int;
+    final saldoInicial = (await database.query(
+      'estoque',
+      columns: ['quantidade'],
+      where: 'id = ?',
+      whereArgs: [estoqueId],
+    ))
+        .single['quantidade'];
+
+    await repo.finalizarPedido(
+      pedidoId: pedidoId,
+      usuarioId: 1,
+      perfil: 'gerente',
+      formaPagamento: 'dinheiro',
+    );
+    await database.update(
+      'produtos',
+      {'estoque_id': estoqueId},
+      where: 'id = ?',
+      whereArgs: [1],
+    );
+
+    await repo.estornarPedido(
+      pedidoId: pedidoId,
+      usuarioId: 1,
+      perfil: 'gerente',
+    );
+
+    final saldoFinal = (await database.query(
+      'estoque',
+      columns: ['quantidade'],
+      where: 'id = ?',
+      whereArgs: [estoqueId],
+    ))
+        .single['quantidade'];
+    expect(saldoFinal, saldoInicial);
+    expect(
+      await database.query(
+        'movimentos_estoque',
+        where: 'pedido_id = ?',
+        whereArgs: [pedidoId],
+      ),
+      isEmpty,
+    );
   });
 
   test('garcom nao pode confirmar pagamento', () async {

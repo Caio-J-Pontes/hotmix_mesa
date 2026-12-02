@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../core/dinheiro.dart';
@@ -18,12 +20,16 @@ class CaixaScreen extends StatefulWidget {
 
 class _CaixaScreenState extends State<CaixaScreen> {
   final _repo = CaixaRepo();
-  late Future<ResumoCaixa?> _caixa = _repo.buscarAberto();
-  late Future<List<CaixaFechado>> _fechados = _repo.listarFechados(limite: 5);
+  ResumoCaixa? _caixa;
+  List<MovimentoCaixa> _movimentos = [];
+  List<CaixaFechado> _fechados = [];
+  bool _carregou = false;
+  String? _erro;
 
   @override
   void initState() {
     super.initState();
+    unawaited(_carregar());
     dadosAlterados.addListener(_aoMudar);
   }
 
@@ -34,45 +40,39 @@ class _CaixaScreenState extends State<CaixaScreen> {
   }
 
   void _aoMudar() {
-    if (mounted) _recarregar();
+    if (mounted) unawaited(_carregar());
   }
 
-  void _recarregar() {
-    setState(() {
-      _caixa = _repo.buscarAberto();
-      _fechados = _repo.listarFechados(limite: 5);
-    });
+  Future<void> _carregar() async {
+    try {
+      final caixa = await _repo.buscarAberto();
+      final fechados = await _repo.listarFechados(limite: 5);
+      final movimentos = caixa == null
+          ? <MovimentoCaixa>[]
+          : await _repo.listarMovimentos(caixa.id);
+      if (!mounted) return;
+      setState(() {
+        _caixa = caixa;
+        _fechados = fechados;
+        _movimentos = movimentos;
+        _carregou = true;
+        _erro = null;
+      });
+    } catch (erro) {
+      if (!mounted) return;
+      setState(() {
+        _carregou = true;
+        _erro = 'Erro ao carregar caixa: $erro';
+      });
+    }
   }
 
   Future<void> _abrirCaixa() async {
-    final controller = TextEditingController();
-    final texto = await showDialog<String>(
+    final valor = await showDialog<int>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Abrir caixa'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: const InputDecoration(labelText: 'Fundo inicial (R\$)'),
-        ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Voltar')),
-          FilledButton(
-              onPressed: () => Navigator.pop(context, controller.text),
-              child: const Text('Abrir')),
-        ],
-      ),
+      builder: (_) => const _DialogoAbrirCaixa(),
     );
-    controller.dispose();
-    if (texto == null) return;
-    final valor = converterParaCentavos(texto);
-    if (valor == null) {
-      _mensagem('Informe um valor válido, como 100,00.');
-      return;
-    }
+    if (valor == null) return;
     final usuario = Sessao.instancia.usuarioLogado.value;
     if (usuario == null) {
       _mensagem('Faça login para abrir o caixa.');
@@ -86,50 +86,11 @@ class _CaixaScreenState extends State<CaixaScreen> {
   }
 
   Future<void> _movimentar(ResumoCaixa caixa, String tipo) async {
-    final valorController = TextEditingController();
-    final descricaoController = TextEditingController();
-    final dados = await showDialog<Map<String, String>>(
+    final dados = await showDialog<({int valor, String descricao})>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(_tituloMovimento(tipo)),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: valorController,
-              autofocus: true,
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
-              decoration: const InputDecoration(labelText: 'Valor (R\$)'),
-            ),
-            TextField(
-              controller: descricaoController,
-              decoration: const InputDecoration(labelText: 'Descrição'),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Voltar')),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, {
-              'valor': valorController.text,
-              'descricao': descricaoController.text,
-            }),
-            child: const Text('Registrar'),
-          ),
-        ],
-      ),
+      builder: (_) => _DialogoMovimento(tipo: tipo),
     );
-    valorController.dispose();
-    descricaoController.dispose();
     if (dados == null) return;
-    final valor = converterParaCentavos(dados['valor']!);
-    if (valor == null || valor <= 0) {
-      _mensagem('Informe um valor maior que zero.');
-      return;
-    }
     final usuario = Sessao.instancia.usuarioLogado.value;
     if (usuario == null) {
       _mensagem('Faça login para registrar movimentações.');
@@ -140,8 +101,8 @@ class _CaixaScreenState extends State<CaixaScreen> {
         caixaId: caixa.id,
         usuarioId: usuario.id,
         tipo: tipo,
-        valorCentavos: valor,
-        descricao: dados['descricao']!,
+        valorCentavos: dados.valor,
+        descricao: dados.descricao,
       );
     } catch (erro) {
       _mensagem('Não foi possível registrar: $erro');
@@ -149,55 +110,12 @@ class _CaixaScreenState extends State<CaixaScreen> {
   }
 
   Future<void> _fecharCaixa(ResumoCaixa caixa) async {
-    final valorController = TextEditingController();
-    final justificativaController = TextEditingController();
-    final dados = await showDialog<Map<String, String>>(
+    final dados = await showDialog<({int contado, String justificativa})>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Fechar caixa'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text('Dinheiro esperado: ${brl(caixa.esperadoCentavos)}'),
-              TextField(
-                controller: valorController,
-                autofocus: true,
-                keyboardType:
-                    const TextInputType.numberWithOptions(decimal: true),
-                decoration:
-                    const InputDecoration(labelText: 'Valor contado (R\$)'),
-              ),
-              TextField(
-                controller: justificativaController,
-                decoration:
-                    const InputDecoration(labelText: 'Justificativa (se houver diferença)'),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Voltar')),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, {
-              'contado': valorController.text,
-              'justificativa': justificativaController.text,
-            }),
-            child: const Text('Confirmar fechamento'),
-          ),
-        ],
-      ),
+      builder: (_) =>
+          _DialogoFecharCaixa(esperadoCentavos: caixa.esperadoCentavos),
     );
-    valorController.dispose();
-    justificativaController.dispose();
     if (dados == null) return;
-    final contado = converterParaCentavos(dados['contado']!);
-    if (contado == null) {
-      _mensagem('Informe um valor contado válido.');
-      return;
-    }
     final usuario = Sessao.instancia.usuarioLogado.value;
     if (usuario == null) {
       _mensagem('Faça login para fechar o caixa.');
@@ -207,8 +125,8 @@ class _CaixaScreenState extends State<CaixaScreen> {
       await _repo.fechar(
         caixaId: caixa.id,
         usuarioId: usuario.id,
-        valorContadoCentavos: contado,
-        justificativa: dados['justificativa']!,
+        valorContadoCentavos: dados.contado,
+        justificativa: dados.justificativa,
       );
       if (mounted) _mensagem('Caixa fechado.');
     } catch (erro) {
@@ -218,8 +136,7 @@ class _CaixaScreenState extends State<CaixaScreen> {
 
   void _mensagem(String texto) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(texto)));
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(texto)));
   }
 
   String _tituloMovimento(String tipo) => switch (tipo) {
@@ -235,73 +152,50 @@ class _CaixaScreenState extends State<CaixaScreen> {
       const acessoNegado =
           Center(child: Text('Seu perfil não pode acessar o caixa.'));
       if (widget.standalone) {
-        return Scaffold(appBar: AppBar(title: const Text('Caixa')), body: acessoNegado);
+        return Scaffold(
+            appBar: AppBar(title: const Text('Caixa')), body: acessoNegado);
       }
       return acessoNegado;
     }
     final corpo = SafeArea(
-      child: FutureBuilder<ResumoCaixa?>(
-        future: _caixa,
-        builder: (context, snap) {
-          if (snap.hasError) {
-            return Center(child: Text('Erro ao carregar caixa: ${snap.error}'));
-          }
-          if (snap.connectionState != ConnectionState.done) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          final caixa = snap.data;
-          return ListView(
-            padding: const EdgeInsets.all(20),
-            children: [
-              const Text('Caixa',
-                  style: TextStyle(
-                      fontSize: 26,
-                      fontWeight: FontWeight.w800,
-                      color: Cores.verde)),
-              const SizedBox(height: 12),
-              if (caixa == null)
-                _painelFechado()
-              else
-                _painelAberto(caixa),
-              const SizedBox(height: 20),
-              const Text('Fechamentos recentes',
-                  style: TextStyle(
-                      fontWeight: FontWeight.w800, color: Cores.verde)),
-              const SizedBox(height: 8),
-              FutureBuilder<List<CaixaFechado>>(
-                future: _fechados,
-                builder: (context, fechadosSnap) {
-                  if (fechadosSnap.hasError) {
-                    return Text('Erro ao carregar fechamentos: ${fechadosSnap.error}');
-                  }
-                  if (!fechadosSnap.hasData) {
-                    return const LinearProgressIndicator();
-                  }
-                  if (fechadosSnap.data!.isEmpty) {
-                    return const Text('Nenhum fechamento registrado.');
-                  }
-                  return Column(
-                    children: fechadosSnap.data!
-                        .map((fechado) => Card(
-                              child: ListTile(
-                                title: Text(
-                                    'Caixa #${fechado.id} • ${_data(fechado.abertoEm)}'),
-                                subtitle: Text(
-                                    '${fechado.operador} • Diferença ${brl(fechado.diferencaCentavos)}'),
-                                trailing: Text(
-                                    brl(fechado.esperadoCentavos),
-                                    style: const TextStyle(
-                                        fontWeight: FontWeight.w700)),
-                              ),
-                            ))
-                        .toList(),
-                  );
-                },
-              ),
-            ],
-          );
-        },
-      ),
+      child: !_carregou
+          ? const Center(child: CircularProgressIndicator())
+          : _erro != null
+              ? Center(child: Text(_erro!))
+              : ListView(
+                  padding: const EdgeInsets.all(20),
+                  children: [
+                    const Text('Caixa',
+                        style: TextStyle(
+                            fontSize: 26,
+                            fontWeight: FontWeight.w800,
+                            color: Cores.verde)),
+                    const SizedBox(height: 12),
+                    if (_caixa == null)
+                      _painelFechado()
+                    else
+                      _painelAberto(_caixa!),
+                    const SizedBox(height: 20),
+                    const Text('Fechamentos recentes',
+                        style: TextStyle(
+                            fontWeight: FontWeight.w800, color: Cores.verde)),
+                    const SizedBox(height: 8),
+                    if (_fechados.isEmpty)
+                      const Text('Nenhum fechamento registrado.')
+                    else
+                      ..._fechados.map((fechado) => Card(
+                            child: ListTile(
+                              title: Text(
+                                  'Caixa #${fechado.id} • ${_data(fechado.abertoEm)}'),
+                              subtitle: Text(
+                                  '${fechado.operador} • Diferença ${brl(fechado.diferencaCentavos)}'),
+                              trailing: Text(brl(fechado.esperadoCentavos),
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.w700)),
+                            ),
+                          )),
+                  ],
+                ),
     );
     if (!widget.standalone) return corpo;
     return Scaffold(
@@ -315,8 +209,7 @@ class _CaixaScreenState extends State<CaixaScreen> {
           padding: const EdgeInsets.all(20),
           child: Column(
             children: [
-              const Icon(Icons.point_of_sale,
-                  size: 40, color: Cores.verde),
+              const Icon(Icons.point_of_sale, size: 40, color: Cores.verde),
               const SizedBox(height: 8),
               const Text('Não há caixa aberto.'),
               const SizedBox(height: 12),
@@ -396,34 +289,19 @@ class _CaixaScreenState extends State<CaixaScreen> {
           const Text('Movimentações',
               style:
                   TextStyle(fontWeight: FontWeight.w800, color: Cores.verde)),
-          FutureBuilder<List<MovimentoCaixa>>(
-            future: _repo.listarMovimentos(caixa.id),
-            builder: (context, snap) {
-              if (snap.hasError) {
-                return Text('Erro ao carregar movimentações: ${snap.error}');
-              }
-              if (!snap.hasData) {
-                return const LinearProgressIndicator();
-              }
-              if (snap.data!.isEmpty) {
-                return const Padding(
-                    padding: EdgeInsets.all(12),
-                    child: Text('Nenhuma movimentação manual.'));
-              }
-              return Column(
-                children: snap.data!
-                    .map((movimento) => Card(
-                          child: ListTile(
-                            title: Text(_tituloMovimento(movimento.tipo)),
-                            subtitle: Text(
-                                '${movimento.descricao} • ${movimento.usuario}'),
-                            trailing: Text(brl(movimento.valorCentavos)),
-                          ),
-                        ))
-                    .toList(),
-              );
-            },
-          ),
+          if (_movimentos.isEmpty)
+            const Padding(
+                padding: EdgeInsets.all(12),
+                child: Text('Nenhuma movimentação manual.'))
+          else
+            ..._movimentos.map((movimento) => Card(
+                  child: ListTile(
+                    title: Text(_tituloMovimento(movimento.tipo)),
+                    subtitle:
+                        Text('${movimento.descricao} • ${movimento.usuario}'),
+                    trailing: Text(brl(movimento.valorCentavos)),
+                  ),
+                )),
         ],
       );
 
@@ -437,4 +315,233 @@ class _CaixaScreenState extends State<CaixaScreen> {
 
   String _data(DateTime data) =>
       '${data.day.toString().padLeft(2, '0')}/${data.month.toString().padLeft(2, '0')}/${data.year} ${data.hour.toString().padLeft(2, '0')}:${data.minute.toString().padLeft(2, '0')}';
+}
+
+class _DialogoAbrirCaixa extends StatefulWidget {
+  const _DialogoAbrirCaixa();
+
+  @override
+  State<_DialogoAbrirCaixa> createState() => _DialogoAbrirCaixaState();
+}
+
+class _DialogoAbrirCaixaState extends State<_DialogoAbrirCaixa> {
+  final _valor = TextEditingController();
+  String? _erro;
+
+  @override
+  void dispose() {
+    _valor.dispose();
+    super.dispose();
+  }
+
+  void _confirmar() {
+    final valor = converterParaCentavos(_valor.text);
+    if (valor == null || valor < 0) {
+      setState(() => _erro = 'Informe um valor válido, como 100,00.');
+      return;
+    }
+    Navigator.pop(context, valor);
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: const Text('Abrir caixa'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: _valor,
+              autofocus: true,
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
+              decoration:
+                  const InputDecoration(labelText: 'Fundo inicial (R\$)'),
+            ),
+            if (_erro != null) ...[
+              const SizedBox(height: 8),
+              Text(_erro!, style: const TextStyle(color: Cores.erro)),
+            ],
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Voltar'),
+          ),
+          FilledButton(
+            onPressed: _confirmar,
+            child: const Text('Abrir'),
+          ),
+        ],
+      );
+}
+
+class _DialogoMovimento extends StatefulWidget {
+  final String tipo;
+
+  const _DialogoMovimento({required this.tipo});
+
+  @override
+  State<_DialogoMovimento> createState() => _DialogoMovimentoState();
+}
+
+class _DialogoMovimentoState extends State<_DialogoMovimento> {
+  final _valor = TextEditingController();
+  final _descricao = TextEditingController();
+  String? _erro;
+
+  @override
+  void dispose() {
+    _valor.dispose();
+    _descricao.dispose();
+    super.dispose();
+  }
+
+  void _confirmar() {
+    final valor = converterParaCentavos(_valor.text);
+    if (valor == null || valor <= 0) {
+      setState(() => _erro = 'Informe um valor maior que zero.');
+      return;
+    }
+    if (_descricao.text.trim().isEmpty) {
+      setState(() => _erro = 'Informe a descrição da movimentação.');
+      return;
+    }
+    Navigator.pop(
+      context,
+      (valor: valor, descricao: _descricao.text.trim()),
+    );
+  }
+
+  String get _titulo => switch (widget.tipo) {
+        'entrada' => 'Entrada manual',
+        'saida' => 'Saída manual',
+        _ => 'Sangria',
+      };
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: Text(_titulo),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: _valor,
+              autofocus: true,
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(labelText: 'Valor (R\$)'),
+            ),
+            TextField(
+              controller: _descricao,
+              decoration: const InputDecoration(labelText: 'Descrição'),
+            ),
+            if (_erro != null) ...[
+              const SizedBox(height: 8),
+              Text(_erro!, style: const TextStyle(color: Cores.erro)),
+            ],
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Voltar'),
+          ),
+          FilledButton(
+            onPressed: _confirmar,
+            child: const Text('Registrar'),
+          ),
+        ],
+      );
+}
+
+class _DialogoFecharCaixa extends StatefulWidget {
+  final int esperadoCentavos;
+
+  const _DialogoFecharCaixa({required this.esperadoCentavos});
+
+  @override
+  State<_DialogoFecharCaixa> createState() => _DialogoFecharCaixaState();
+}
+
+class _DialogoFecharCaixaState extends State<_DialogoFecharCaixa> {
+  final _contado = TextEditingController();
+  final _justificativa = TextEditingController();
+  String? _erro;
+
+  @override
+  void dispose() {
+    _contado.dispose();
+    _justificativa.dispose();
+    super.dispose();
+  }
+
+  int? get _contadoCentavos => converterParaCentavos(_contado.text);
+
+  void _confirmar() {
+    final contado = _contadoCentavos;
+    if (contado == null || contado < 0) {
+      setState(() => _erro = 'Informe um valor contado válido.');
+      return;
+    }
+    if (contado != widget.esperadoCentavos &&
+        _justificativa.text.trim().isEmpty) {
+      setState(
+          () => _erro = 'Informe a justificativa para a diferença do caixa.');
+      return;
+    }
+    Navigator.pop(
+      context,
+      (
+        contado: contado,
+        justificativa: _justificativa.text.trim(),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final contado = _contadoCentavos;
+    return AlertDialog(
+      title: const Text('Fechar caixa'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('Dinheiro esperado: ${brl(widget.esperadoCentavos)}'),
+            TextField(
+              controller: _contado,
+              autofocus: true,
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
+              onChanged: (_) => setState(() {}),
+              decoration:
+                  const InputDecoration(labelText: 'Valor contado (R\$)'),
+            ),
+            if (contado != null)
+              Text('Diferença: ${brl(contado - widget.esperadoCentavos)}'),
+            TextField(
+              controller: _justificativa,
+              decoration: const InputDecoration(
+                  labelText: 'Justificativa (se houver diferença)'),
+            ),
+            if (_erro != null) ...[
+              const SizedBox(height: 8),
+              Text(_erro!, style: const TextStyle(color: Cores.erro)),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Voltar'),
+        ),
+        FilledButton(
+          onPressed: _confirmar,
+          child: const Text('Confirmar fechamento'),
+        ),
+      ],
+    );
+  }
 }
